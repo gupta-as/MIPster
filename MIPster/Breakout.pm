@@ -760,6 +760,7 @@ sub StatsPuller {
 		'rating'     => $col7,
 		'playcount'  => $col6,
 		'lastplayed' => $col8,
+		'trackid'    => $col12,   # Live View keys an opened "More" by it (1.4.5)
 	};
 	}
 

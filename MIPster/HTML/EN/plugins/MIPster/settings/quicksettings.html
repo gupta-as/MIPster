@@ -122,11 +122,19 @@
 		<div style="display:flex; align-items:center; gap:10px; padding:0 0 18px 0;">
 			<span style="width:12px; height:12px; border-radius:50%; display:inline-block; flex:none; background:[% sc_lamp %]; box-shadow:0 0 6px [% sc_lamp %];"></span>
 			<label class="stdlabel" for="chainStatus" style="margin:0;[% IF !sc_on %] color:#f04747; font-weight:bold;[% END %]">[% "PLUGIN_MIPSTER_WEB_QS_STATUS" | string %]</label>
-			<select class="stdedit" name="chainStatus" id="chainStatus" onchange="this.form.submit()" style="[% IF !sc_on %]color:#f04747; font-weight:bold;[% END %]">
-				<option [% IF !sc_on %]selected [% END %]value="0">[% 'Disabled' | getstring %]</option>
-				<option [% IF sc_on %]selected [% END %]value="1">[% 'Enabled' | getstring %]</option>
+			[%# OFF / CHAIN / RELAY (1.4.2). Relay is offered only on a host that can take an inline filter; a %]
+			[%# player left in Relay on a headless host shows it greyed - it is getting Chain picks meanwhile. %]
+			<select class="stdedit" name="queueMode" id="chainStatus" onchange="this.form.submit()" style="[% IF !sc_on %]color:#f04747; font-weight:bold;[% END %]">
+				<option [% IF qmode == 'off' %]selected [% END %]value="off">[% "PLUGIN_MIPSTER_MODE_OFF" | string %]</option>
+				<option [% IF qmode == 'chain' %]selected [% END %]value="chain">[% "PLUGIN_MIPSTER_MODE_CHAIN" | string %]</option>
+				[% IF relaycap || qmode == 'relay' %]
+				<option [% IF qmode == 'relay' %]selected [% END %][% IF !relaycap %]disabled [% END %]value="relay">[% "PLUGIN_MIPSTER_MODE_RELAY" | string %]</option>
+				[% END %]
 			</select>
 		</div>
+		[% IF relaystatus %]
+		<div style="font-size:0.9em; padding:0 0 14px 0; margin-top:-10px;">[% relaystatus | html %]</div>
+		[% END %]
 		<div style="font-size:0.85em; opacity:0.7; padding:0 0 18px 0; margin-top:-12px;">[% "PLUGIN_MIPSTER_WEB_DSTMCLASH" | string %]</div>
 	</form>
 
@@ -323,7 +331,12 @@
 		<input type="hidden" name="player" value="[% player %]">
 
 		<div style="padding:10px 0;">
-			<label class="stdlabel" for="chainFilter">[% "PLUGIN_MIPSTER_WEB_FILTER" | string %]</label><br>
+			<span style="display:inline-flex; align-items:center; gap:8px;">
+				<label class="stdlabel" for="chainFilter" style="margin:0;">[% "PLUGIN_MIPSTER_WEB_FILTER" | string %]</label>
+				[% IF qmode == 'relay' %]
+				<span class="mipm-info"><a href="javascript:void(0)" class="mipm-mark" onclick="mipmInfo(this)" title="Help" aria-label="Help">&#9432;</a><div class="mipm-pop">[% "PLUGIN_MIPSTER_RELAY_FILTERNOTE" | string %]</div></span>
+				[% END %]
+			</span><br>
 			<select class="stdedit" name="chainFilter" id="chainFilter" onchange="this.form.submit()">
 			[%# A LIST, not a hash. Template Toolkit will not read a hash key that starts with an
 			    underscore, and '(Power Search)' is stored as __MIPSTER_PS__ - looking it up in a hash
@@ -362,7 +375,7 @@
 		     trigger the auto-replace: that fires on a change of Filter, Recipe or Reject Size, and
 		     editing the search behind an already-selected (Power Search) changes none of them. -->
 		<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:0 0 20px 0;">
-			<button type="button" [% IF !sc_on %]disabled [% END %]onclick="window.location.href='[% webroot %][% path %]?player=[% player | uri %]&amp;forcestart=1'" style="padding:8px 16px; cursor:[% IF sc_on %]pointer[% ELSE %]not-allowed[% END %];[% IF !sc_on %] opacity:0.45;[% END %]">[% "PLUGIN_MIPSTER_WEB_QS_REPLACEQUEUE" | string %]</button>
+			<button type="button" [% IF !sc_on %]disabled [% END %]onclick="window.location.href='[% webroot %][% path %]?player=[% player | uri %]&amp;forcestart=1'" style="padding:8px 16px; cursor:[% IF sc_on %]pointer[% ELSE %]not-allowed[% END %];[% IF !sc_on %] opacity:0.45;[% END %]">[% IF qmode == 'relay' %][% "PLUGIN_MIPSTER_RELAY_START" | string %][% ELSE %][% "PLUGIN_MIPSTER_WEB_QS_REPLACEQUEUE" | string %][% END %]</button>
 			<button type="button" onclick="window.location.href='[% webroot %][% path %]?player=[% player | uri %]&amp;changenext=1'" style="padding:8px 16px; cursor:pointer;">[% "PLUGIN_MIPSTER_WEB_QS_CHANGENEXT" | string %]</button>
 			<span class="mipm-info"><a href="javascript:void(0)" class="mipm-mark" onclick="mipmInfo(this)" title="Help" aria-label="Help">&#9432;</a><div class="mipm-pop">[% "PLUGIN_MIPSTER_WEB_QS_CHANGENEXTHELP" | string %]</div></span>
 		</div>
@@ -414,12 +427,12 @@
 			</div>
 
 			[%# STYLE AND VARIETY ONLY WITH NO RECIPE - MusicIP ignores both when a recipe is sent. The page   %]
-			[%# reloads on a Recipe change, so this is decided here. Still stored and sent; Copy carries them. %]
+			[%# reloads on a Recipe change, so this is decided here. Still stored, NOT sent with a recipe (scMixTail); Copy carries them. %]
 			[% IF !screcipeset %]
 			<div style="padding:10px 0;">
 				<label class="stdlabel" for="chainStyle">[% "PLUGIN_MIPSTER_WEB_STYLE" | string %]</label>
-				<span id="chainStyleValue">[% prefs.chainStyle || 20 %]</span><br>
-				<input type="range" min="0" max="200" step="20" class="stdedit" name="chainStyle" id="chainStyle" value="[% prefs.chainStyle || 20 %]" style="width:100%;" oninput="document.getElementById('chainStyleValue').textContent=this.value" onchange="this.form.submit()">
+				<span id="chainStyleValue">[% prefs.chainStyle.length ? prefs.chainStyle : 20 %]</span><br>
+				<input type="range" min="0" max="200" step="20" class="stdedit" name="chainStyle" id="chainStyle" value="[% prefs.chainStyle.length ? prefs.chainStyle : 20 %]" style="width:100%;" oninput="document.getElementById('chainStyleValue').textContent=this.value" onchange="this.form.submit()">
 			</div>
 
 			<div style="padding:10px 0;">
@@ -470,6 +483,12 @@
 			<div style="display:flex; align-items:center; gap:8px;">
 				<button type="button" onclick="window.location.href='[% webroot %]plugins/MIPster/settings/powersearch.html?player=[% player | uri %]'" style="padding:6px 14px; cursor:pointer;">[% "PLUGIN_MIPSTER_PS_BUTTON" | string %]</button>
 				<span class="mipm-info"><a href="javascript:void(0)" class="mipm-mark" onclick="mipmInfo(this)" title="Help" aria-label="Help">&#9432;</a><div class="mipm-pop">[% "PLUGIN_MIPSTER_PS_BUTTONHELP" | string %]</div></span>
+			</div>
+			[%# MIP RELAY (1.4.2) - its lines and packet length, per player. Like Power Search, the page says %]
+			[%# itself when the host cannot do it.                                                          %]
+			<div style="display:flex; align-items:center; gap:8px; margin-top:10px;">
+				<button type="button" onclick="window.location.href='[% webroot %]plugins/MIPster/settings/relay.html?player=[% player | uri %]'" style="padding:6px 14px; cursor:pointer;">[% "PLUGIN_MIPSTER_RELAY_BUTTON" | string %]</button>
+				<span class="mipm-info"><a href="javascript:void(0)" class="mipm-mark" onclick="mipmInfo(this)" title="Help" aria-label="Help">&#9432;</a><div class="mipm-pop">[% "PLUGIN_MIPSTER_RELAY_BUTTONHELP" | string %]</div></span>
 			</div>
 		</div>
 

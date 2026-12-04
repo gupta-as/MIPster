@@ -44,6 +44,7 @@ my $prefs = preferences('plugin.mipster');
 my $htmlTemplateLV = 'plugins/MIPster/settings/liveview.html';
 my $htmlQuickSettings = 'plugins/MIPster/settings/quicksettings.html';
 my $htmlPowerSearch  = 'plugins/MIPster/settings/powersearch.html';
+my $htmlRelay        = 'plugins/MIPster/settings/relay.html';
 my $global_quickmix = 0; # if quick fire mix from currently playing selected
 my %mixstatus; # Holds status of MusicIP service, keyed by player - Filter and Recipe are
 my $apc_enabled;
@@ -59,6 +60,10 @@ my %clientDefaults = (
 	chainRejectsize => 0,
 	chainStyle      => 20,
 	chainVariety    => 0,
+
+	queueMode       => 'chain', # with chainStatus on: 'chain' or 'relay' (1.4.2). Off is chainStatus 0.
+	relayRows       => [],      # the MIP Relay page's lines, in order
+	relayLength     => 5,       # tracks per packet, 3-10
 
 	sleepStatus     => 0,
 );
@@ -76,6 +81,8 @@ my %serverDefaults = (
 	sleepTo          => 0,
 	sleepDuration    => 0,
 	sleepVolumeDrop  => 0,   # points off a 0-100 scale at each track change. 0 = leave alone
+
+	baselineRating   => '',  # Set Baseline Lyrion Rating (Advanced page), 1-100. Empty = off, the undo.
 );
 
 sub applyClientDefaults {
@@ -230,6 +237,14 @@ sub postinitPlugin {
 		return unless $new;
 		kickoff(Slim::Player::Sync::isSlave($client) ? $client->master : $client);
 	}, 'chainStatus');
+
+	# Switching between Chain and Relay while on asks at once too, for the same reason.
+	$prefs->setChange(sub {
+		my ($pref, $new, $client) = @_;
+		return unless blessed($client);
+		return unless $prefs->client($client)->get('chainStatus');
+		kickoff(Slim::Player::Sync::isSlave($client) ? $client->master : $client);
+	}, 'queueMode');
 
 	foreach my $client (Slim::Player::Client::clients()) {
 		applyClientDefaults ($client);
@@ -492,7 +507,7 @@ sub jiveMIPsterMenu {
 				cmd => [ 'mipster', 'setting', 'recipeList:0' ] } },
 		},
 		{
-			text       => Slim::Utils::Strings::string('PLUGIN_MIPSTER_KICKOFF'),
+			text       => Slim::Utils::Strings::string(scQueueMode($client) eq 'relay' ? 'PLUGIN_MIPSTER_RELAY_START' : 'PLUGIN_MIPSTER_KICKOFF'),
 			nextWindow => 'refresh',
 			actions    => { do => { player => 0,
 				cmd => [ 'mipster', 'setting', 'startChain:0' ] } },
@@ -516,8 +531,8 @@ sub jiveMIPsterMenu {
 		},
 		scJiveChoice('PLUGIN_MIPSTER_JIVE_SIZE', 'chainSize',
 			scJiveNearest($cprefs->get('chainSize') // 20, @sizestops), @sizestops),
-		# Style and Variety only with no recipe: MusicIP ignores both when a recipe is sent. Still stored
-		# and sent - only left out of the menu. The menu is rebuilt every time it opens.
+		# Style and Variety only with no recipe: then they are neither shown nor sent (scMixTail). Still
+		# stored. The menu is rebuilt every time it opens.
 		(scIsNone($cprefs->get('chainRecipe')) ? (
 		scJiveChoice('PLUGIN_MIPSTER_JIVE_MIXSTYLE', 'chainStyle',
 			scJiveNearest($cprefs->get('chainStyle') // 20, @stylestops), @stylestops),
@@ -535,15 +550,7 @@ sub jiveMIPsterMenu {
 				{ player => 0, cmd => [ 'mipster', 'setting', 'sleepStatus:1' ] },
 			] } },
 		},
-		{
-			text          => Slim::Utils::Strings::string('PLUGIN_MIPSTER_JIVE_STATUS'),
-			choiceStrings => $onoff,
-			selectedIndex => ($cprefs->get('chainStatus') || 0) + 1,
-			actions       => { do => { choices => [
-				{ player => 0, cmd => [ 'mipster', 'setting', 'chainStatus:0' ] },
-				{ player => 0, cmd => [ 'mipster', 'setting', 'chainStatus:1' ] },
-			] } },
-		},
+		scJiveQueueMode($client),
 	);
 
 	my $cnt = 0;
@@ -554,6 +561,25 @@ sub jiveMIPsterMenu {
 	$request->addResult ('offset', 0);
 	$request->addResult ('count', scalar(@menuItems));
 	$request->setStatusDone();
+}
+
+# OFF / CHAIN / RELAY in the iPeng menu. Relay is offered only when the host can take an inline filter;
+# a player left in Relay on a headless host shows Chain there, which is what it is getting.
+sub scJiveQueueMode {
+	my $client = shift;
+	my @modes = ('off', 'chain', (scRelayAvailable() ? ('relay') : ()));
+	my $mode = scQueueMode($client);
+	my $sel = 1;
+	for my $k (0 .. $#modes) { $sel = $k + 1 if $modes[$k] eq $mode; }
+	$sel = 2 if $mode eq 'relay' && @modes == 2;
+	return {
+		text          => Slim::Utils::Strings::string('PLUGIN_MIPSTER_JIVE_STATUS'),
+		choiceStrings => [ map { Slim::Utils::Strings::string('PLUGIN_MIPSTER_MODE_' . uc $_) } @modes ],
+		selectedIndex => $sel,
+		actions       => { do => { choices => [
+			map { { player => 0, cmd => [ 'mipster', 'setting', "queueMode:$_" ] } } @modes
+		] } },
+	};
 }
 
 sub scJivePicker {
@@ -712,7 +738,10 @@ sub jiveMIPsterSetting {
 		$prefs->client($client)->set('sleepStatus', $request->getParam('sleepStatus'));
 	}
 	if (defined($request->getParam('chainStatus'))) {
-		$prefs->client($client)->set('chainStatus', $request->getParam('chainStatus'));
+		scSetQueueMode($client, $request->getParam('chainStatus') ? 'chain' : 'off');
+	}
+	if (defined($request->getParam('queueMode'))) {
+		scSetQueueMode($client, $request->getParam('queueMode'));
 	}
 	if (defined($request->getParam('chainStyle'))) {
 		$prefs->client($client)->set('chainStyle', $request->getParam('chainStyle'));
@@ -965,6 +994,13 @@ sub kickoff {
 		return;
 	}
 
+	# RELAY takes over the request when it is the mode AND the host can take an inline filter; on a
+	# headless host a player left in Relay gets the ordinary Chain pick below.
+	if (scQueueMode($client) eq 'relay' && scRelayAvailable()) {
+		scRelayStart ($client, $untouchedtrack);
+		return;
+	}
+
 	my $mypageurl = buildMIPReq ($client, $untouchedtrack);
 
 	if (!defined $mypageurl) {
@@ -1056,6 +1092,15 @@ sub gotMIP {
 	# MusicIP's acoustic ranking is preserved and never re-sorted. The blocks filter it; nothing reorders it.
 	$log->debug("Stats blocks applied; keeping MIP order\n");
 	@myworkingset = Plugins::MIPster::Breakout::mystuff($client);
+
+	# A RELAY PACKET: queue N survivors, or move to the next line (scRelayGot). No fallback track here.
+	if (($creator || '') eq 'Relay') {
+		scRelayGot ($client, $params->{'relay'}, \@myworkingset);
+		$#unique = -1;
+		slideVolume($client);
+		sleepplayer($client);
+		return;
+	}
 
 	my $isbatch = (($creator || '') eq 'SCBatch' || ($creator || '') eq 'SCBatchAdd');
 	if ($isbatch) {
@@ -1313,15 +1358,6 @@ sub buildMIPReq {
 	$log->debug("Seed address from Lyrion;$tracktitle\n") if length $tracktitle;
 
 	$tracktitle = scMIPPath ($tracktitle);
-	my $stylevalue = ($constraints eq 'batch')
-		? ($prefs->client($client)->get('chainStyle') // 20)
-		: $prefs->client($client)->get('chainStyle');
-	my $varietyvalue = ($constraints eq 'batch')
-		? ($prefs->client($client)->get('chainVariety') // 0)
-		: $prefs->client($client)->get('chainVariety');
-
-	my $chainStyle = '&style=' . $stylevalue;
-	my $chainVariety = '&variety=' . $varietyvalue;
 
 	my $seedparam = '';
 	if ($seedtype eq 'album') {
@@ -1353,8 +1389,7 @@ sub buildMIPReq {
 		 . '/api/mix?&sizetype=tracks&size='
 		 . $asksize
 		 . $seedparam
-		 . $chainStyle
-		 . $chainVariety);
+		 . scMixTail ($client));
 
 	# ONE SET OF VALUES, whether this is the Chain or a batch, and ONE spelling of "no selection".
 	# scIsNone is the only place that decides what counts as none; it takes both the stored zero and
@@ -1372,20 +1407,296 @@ sub buildMIPReq {
 		$mypageurl = $mypageurl . '&filter=' . escapeFilterName($activefilter);
 	}
 
-	my $recipename = $prefs->client($client)->get('chainRecipe');
-	if (scIsNone($recipename)) {
-		$log->debug("Recipe is set to NONE\n");
-	} else {
-		$mypageurl = $mypageurl . '&recipe=' . escapeFilterName($recipename);
-	}
-
-	my $chainRejectsize = $prefs->client($client)->get('chainRejectsize') // 0;
-	if ($chainRejectsize > 0) {
-		$mypageurl = $mypageurl . '&rejectsize=' . $chainRejectsize . '&rejecttype=tracks';
-	}
-
 	$log->debug("\n#### Built URL Request for MusicIP:\n $mypageurl\n####\n");
 	return $mypageurl;
+}
+
+# THE MIX VALUES EVERY REQUEST CARRIES - Chain, every batch, alarm and Relay - built in one place.
+# A RECIPE IN USE MEANS NO STYLE AND NO VARIETY (FROM USER RULE, 2026-11-30): the pages hide them then,
+# and nothing hidden is sent. Measured 2026-11-30: with a recipe, a song seed gives the identical list for
+# style 20/200, variety 0/9 and both omitted; album and mood seeds vary between identical requests, so
+# untestable. Reject Size is sent when above 0 - except when $noreject (Relay holding an artist).
+sub scMixTail {
+	my ($client, $noreject) = @_;
+	my $cprefs = $prefs->client($client);
+	my $tail = '';
+
+	my $recipename = $cprefs->get('chainRecipe');
+	if (scIsNone($recipename)) {
+		$log->debug("Recipe is set to NONE - sending Style and Variety\n");
+		$tail .= '&style=' . ($cprefs->get('chainStyle') // 20);
+		$tail .= '&variety=' . ($cprefs->get('chainVariety') // 0);
+	} else {
+		$tail .= '&recipe=' . escapeFilterName($recipename);
+	}
+
+	my $rejectsize = $cprefs->get('chainRejectsize') // 0;
+	if (!$noreject && $rejectsize > 0) {
+		$tail .= '&rejectsize=' . $rejectsize . '&rejecttype=tracks';
+	}
+	return $tail;
+}
+
+# ================================================================================================
+# RELAY (1.4.2) - the third way of queuing, beside Chain (Off / Chain / Relay at the top of Controls).
+# A PACKET of N tracks (relayLength, 3-10, default 5) that all share ONE value with the seed - one of its
+# genres, its composer, its decade... - then the next line on the MIP Relay page for the next packet,
+# seeded from the packet's last track (the playing one when the queue has run down - same trigger as
+# Chain, kickoff). One request per packet; the value is held as the inline filter, so it does not drift.
+#
+# THE RULES (FROM USER 2026-11-30):
+# * The value: ONE RANDOM value from the seed's own field. A one-word value (no space, no punctuation -
+#   every mip tag value, your CamelCase lyricist) is matched whole, overlap(...) > 0; anything else
+#   with 'contains'. Decade = the seed's year +-5.
+# * Seed has no value for the line, or fewer survivors than the packet length -> the next line. All
+#   lines tried -> ONE ordinary Chain pick, so the music goes on (status line says so).
+# * DEBT (1.4.3): a line that failed is OWED (a flag, not a count). Each packet tries the owed lines
+#   first, oldest debt first, then the line due, then the rest; each line once. Delivering clears its
+#   debt. An owed line that delivers does NOT move the rotation (the line due stays due); a line from
+#   the rotation moves it to the line after itself. Two rows of the same field are two lines, two
+#   debts. Start New Relay, switching into Relay, saving the Relay page and Copy clear the debts.
+# * Filter is not used (the held value takes the one filter slot). Recipe, Size and Reject Size are
+#   Controls' (scMixTail) - except Reject Size is not sent while holding an ARTIST (it spaces artists,
+#   the only field it reads - Help, reference §I).
+# * Mixer only. On a host that cannot take an inline filter, Relay is offered nowhere and a player left
+#   in Relay gets Chain picks until the Mixer is back.
+# * Refresh Pick and Use as Next Track keep their rule: nothing is touched with more than one track
+#   queued ahead, so mid-packet they do nothing.
+# ================================================================================================
+
+my %relayState;   # player id => { idx => line due, owed => [lines owed, oldest first], status => text }
+
+# The standard MusicIP fields a line can hold (read from the seed with getSong). Not offered: title
+# (one song), publisher (getSong does not return it), status (on every track), comments (empty here).
+my @scRelayStd = (
+	{ id => 'album',     label => 'PLUGIN_MIPSTER_PS_F_ALBUM'     },
+	{ id => 'artist',    label => 'PLUGIN_MIPSTER_PS_F_ARTIST'    },
+	{ id => 'composer',  label => 'PLUGIN_MIPSTER_PS_F_COMPOSER'  },
+	{ id => 'conductor', label => 'PLUGIN_MIPSTER_PS_F_CONDUCTOR' },
+	{ id => 'genre',     label => 'PLUGIN_MIPSTER_PS_F_GENRE'     },
+	{ id => 'lyricist',  label => 'PLUGIN_MIPSTER_RELAY_F_LYRICIST' },
+	{ id => 'orchestra', label => 'PLUGIN_MIPSTER_PS_F_ORCHESTRA' },
+	{ id => 'decade',    label => 'PLUGIN_MIPSTER_RELAY_F_DECADE' },
+);
+
+# What a line can be right now: every READY mip tag first (Advanced order), then the standard fields.
+sub scRelayFields {
+	my @out;
+	foreach my $base (scTagChosen()) {
+		my $id = "mip$base";
+		push @out, { id => $id, label => $id } if Plugins::MIPster::PowerSearch::tagReady($id);
+	}
+	push @out, map { { id => $_->{'id'}, label => Slim::Utils::Strings::string($_->{'label'}) } } @scRelayStd;
+	return @out;
+}
+
+sub scRelayRows {
+	my $client = shift;
+	my $rows = $prefs->client($client)->get('relayRows');
+	return () unless ref $rows eq 'ARRAY';
+	return grep { defined $_ && /^[a-z0-9]+$/ } @$rows;
+}
+
+sub scRelayLength {
+	my $client = shift;
+	my $n = $prefs->client($client)->get('relayLength');
+	$n = 5 unless defined $n && $n =~ /^\d+$/;
+	$n = 3 if $n < 3;
+	$n = 10 if $n > 10;
+	return $n;
+}
+
+sub scQueueMode {   # off / chain / relay, as the selector shows it
+	my $client = shift;
+	return 'off' unless $prefs->client($client)->get('chainStatus');
+	return (($prefs->client($client)->get('queueMode') // 'chain') eq 'relay') ? 'relay' : 'chain';
+}
+
+sub scRelayAvailable { return Plugins::MIPster::PowerSearch::hostCapability() eq 'ok' ? 1 : 0; }
+
+sub scRelayStatus {
+	my $client = shift;
+	return '' unless scQueueMode($client) eq 'relay';
+	return Slim::Utils::Strings::string('PLUGIN_MIPSTER_RELAY_STATUS_HEADLESS') unless scRelayAvailable();
+	return Slim::Utils::Strings::string('PLUGIN_MIPSTER_RELAY_STATUS_NOROWS') unless scRelayRows($client);
+	my $st = $relayState{$client->id};
+	return ($st && length($st->{'status'} // '')) ? $st->{'status'}
+		: Slim::Utils::Strings::string('PLUGIN_MIPSTER_RELAY_STATUS_WAIT');
+}
+
+sub scRelayReset {
+	my $client = shift;
+	$relayState{$client->id} = { idx => 0, owed => [], status => '' };
+}
+
+# One short blocking question to MusicIP about the seed (about 0.01 s measured; 2 s timeout, as the
+# Power Search questions). Answer as characters.
+sub scRelayAsk {
+	my $url = shift;
+	my $ua = LWP::UserAgent->new();
+	$ua->timeout(2);
+	my $r = $ua->get($url);
+	return undef unless $r && $r->is_success;
+	return Encode::decode('UTF-8', $r->content // '');
+}
+
+# The clause for one line, from the seed - or undef when the seed has no usable value.
+# $cache holds this seed's getSong answer across the lines tried for one packet.
+sub scRelayClause {
+	my ($row, $seedpath, $cache) = @_;
+	my $base = 'http://' . $prefs->get('mipHost') . ':' . $prefs->get('mipPort');
+
+	if ($row =~ /^mip[a-z0-9]+$/) {
+		return undef unless Plugins::MIPster::PowerSearch::tagReady($row);
+		my $text = scRelayAsk("$base/api/getSongField?song=$seedpath&key=$row") // '';
+		my @vals = grep { /^[A-Za-z0-9]+$/ } split /\s+/, $text;
+		return undef unless @vals;
+		my $v = $vals[int(rand(@vals))];
+		return ("(overlap(field \"$row\", \"$v\") > 0)", "$row is $v");
+	}
+
+	if (!exists $cache->{'song'}) {
+		my %song;
+		foreach my $line (split /\r?\n/, scRelayAsk("$base/api/getSong?song=$seedpath") // '') {
+			my ($k, $v) = split / /, $line, 2;
+			$song{$k} = $v if defined $k && defined $v && !exists $song{$k};
+		}
+		$cache->{'song'} = \%song;
+	}
+	my $song = $cache->{'song'};
+
+	if ($row eq 'decade') {
+		my $y = $song->{'year'} // 0;
+		return undef unless $y =~ /^\d+$/ && $y > 0;
+		my ($lo, $hi) = ($y - 5, $y + 5);
+		return ("((year >= $lo) and (year <= $hi))", "decade $lo-$hi");
+	}
+
+	return undef unless grep { $_->{'id'} eq $row } @scRelayStd;
+	my @vals = grep { length && !/["&]/ } map { s/^\s+|\s+$//gr } split /;/, ($song->{$row} // '');
+	return undef unless @vals;
+	my $v = $vals[int(rand(@vals))];
+	return ($v =~ /^[A-Za-z0-9]+$/)
+		? ("(overlap($row, \"$v\") > 0)", "$row is $v")
+		: ("($row contains \"$v\")", "$row contains $v");
+}
+
+# Called from kickoff instead of the Chain request. Builds this packet's order of tries: the owed
+# lines (oldest debt first), then the rotation from the line due; each line once.
+sub scRelayStart {
+	my ($client, $seedurl) = @_;
+	my @rows = scRelayRows($client);
+	if (!@rows) {
+		$log->info("Relay - no lines set for " . $client->name . "; one Chain pick\n");
+		return scRelayChainPick($client, $seedurl, '');
+	}
+	my $n = scalar @rows;
+	my $st = ($relayState{$client->id} ||= { idx => 0, owed => [], status => '' });
+	my $due = ($st->{'idx'} // 0) % $n;
+	my @owed = grep { defined $_ && /^\d+$/ && $_ < $n } @{ $st->{'owed'} || [] };
+	my %seen;
+	my @order = grep { !$seen{$_}++ } (@owed, map { ($due + $_) % $n } 0 .. $n - 1);
+	my $plan = { order => \@order, pos => 0, due => $due, nowed => scalar(@owed), failed => [] };
+	scRelayTry($client, $seedurl, $plan, {});
+}
+
+# Try the line at the plan's position; on no value move on. All tried -> one Chain pick.
+sub scRelayTry {
+	my ($client, $seedurl, $plan, $cache) = @_;
+	my @rows = scRelayRows($client);
+	my $seedpath = scMIPPath($seedurl);
+	my $order = $plan->{'order'};
+
+	while ($plan->{'pos'} < scalar @$order) {
+		my $i = $order->[$plan->{'pos'}];
+		my $row = $rows[$i];
+		my ($clause, $label) = defined $row ? scRelayClause($row, $seedpath, $cache) : ();
+		if (defined $clause) {
+			my $url = 'http://' . $prefs->get('mipHost') . ':' . $prefs->get('mipPort')
+				. '/api/mix?&sizetype=tracks&size=' . ($prefs->client($client)->get('chainSize') // 20)
+				. '&song=' . $seedpath
+				. scMixTail($client, ($row eq 'artist' || $row eq 'mipartist'))
+				. '&filter=' . Plugins::MIPster::PowerSearch::escapeExpression("?$clause");
+			$log->info("Relay - " . $client->name . ": line " . ($i + 1)
+				. ($plan->{'pos'} < $plan->{'nowed'} ? ' (owed)' : '') . " $label\n");
+			my $http = Slim::Networking::SimpleAsyncHTTP->new(
+				\&gotMIP,
+				\&gotErrorViaHTTP,
+				{
+					caller => 'Relay',
+					client => $client,
+					relay  => { seed => $seedurl, i => $i, plan => $plan, label => $label, cache => $cache },
+					timeout => 60
+				}
+			);
+			$http->get($url);
+			return;
+		}
+		$log->info("Relay - " . $client->name . ": seed has no value for line " . ($i + 1)
+			. " (" . ($row // '?') . "); next line\n");
+		push @{ $plan->{'failed'} }, $i;
+		$plan->{'pos'}++;
+	}
+
+	scRelayOwe($client, $plan, undef);
+	scRelayChainPick($client, $seedurl, sprintf(Slim::Utils::Strings::string('PLUGIN_MIPSTER_RELAY_STATUS_FALLBACK'), scRelayLength($client)));
+}
+
+# A line gave too few tracks or MusicIP refused it: owe it and try the next in the plan.
+sub scRelayNext {
+	my ($client, $r) = @_;
+	my $plan = $r->{'plan'};
+	push @{ $plan->{'failed'} }, $r->{'i'};
+	$plan->{'pos'}++;
+	scRelayTry($client, $r->{'seed'}, $plan, $r->{'cache'} || {});
+}
+
+# The debt book after an attempt: the line that delivered (if any) is cleared; every line that failed
+# is owed, keeping its place if it was already owed, else added as the newest debt.
+sub scRelayOwe {
+	my ($client, $plan, $delivered) = @_;
+	my $st = ($relayState{$client->id} ||= { idx => 0, owed => [], status => '' });
+	my @owed = @{ $st->{'owed'} || [] };
+	@owed = grep { $_ != $delivered } @owed if defined $delivered;
+	my %have = map { $_ => 1 } @owed;
+	push @owed, grep { !$have{$_}++ } @{ $plan->{'failed'} || [] };
+	$st->{'owed'} = \@owed;
+}
+
+# Every line tried and none gave a packet: one ordinary Chain pick, so the music goes on.
+sub scRelayChainPick {
+	my ($client, $seedurl, $status) = @_;
+	my $st = ($relayState{$client->id} ||= { idx => 0, status => '' });
+	$st->{'status'} = $status;
+	my $url = buildMIPReq($client, $seedurl);
+	SendtoMIPAsync($client, $url) if defined $url;
+}
+
+# MusicIP answered a packet request; the blocks have already run (gotMIP). Survivors in MIP's order.
+sub scRelayGot {
+	my ($client, $r, $set) = @_;
+	my $len = scRelayLength($client);
+	my $got = int(scalar(@$set) / 10);
+
+	if ($got >= $len) {
+		for (my $k = 0; $k < $len; $k++) {
+			addtrack($client, $set->[$k * 10]);
+		}
+		my $plan = $r->{'plan'};
+		scRelayOwe($client, $plan, $r->{'i'});
+		my $st = $relayState{$client->id};
+		# An owed line that delivers leaves the rotation where it was; a rotation line moves it on.
+		$st->{'idx'} = $r->{'i'} + 1
+			unless $plan->{'pos'} < $plan->{'nowed'} && $r->{'i'} != $plan->{'due'};
+		$st->{'status'} = sprintf(Slim::Utils::Strings::string('PLUGIN_MIPSTER_RELAY_STATUS_HOLD'), $r->{'label'}, $len);
+		$mixstatus{$client->id} = '';
+		$log->info("Relay - " . $client->name . ": queued $len for $r->{'label'} ($got survived)"
+			. (@{ $st->{'owed'} } ? '; owed lines ' . join(',', map { $_ + 1 } @{ $st->{'owed'} }) : '') . "\n");
+		return;
+	}
+
+	$log->info("Relay - " . $client->name . ": $r->{'label'} left $got of $len; next line\n");
+	scRelayNext($client, $r);
 }
 
 sub scTellUser {
@@ -1451,6 +1762,13 @@ sub gotErrorViaHTTP {
 		$case = 'busy';
 	}
 	$log->error("MUSICIP REQUEST FAILED ($case); $error\n");
+
+	# A RELAY LINE THAT MATCHED NOTHING answers HTTP 500 (a filter matching nothing - measured): next
+	# line. Busy or unreachable fall through to the ordinary handling (repeat the track, say why).
+	if ($case eq 'refused' && ($params->{'caller'} // '') eq 'Relay') {
+		scRelayNext ($client, $params->{'relay'});
+		return;
+	}
 
 	if ($case eq 'refused' && ($params->{'caller'} // '') eq 'Spicefly' && !$params->{'noseed'}) {
 		my $url = $http->url // '';
@@ -1593,6 +1911,10 @@ sub commandCallback {
 	my $request = shift;
 	my $client = $request->client();
 	return unless $client; # Catch when client has disappeared
+
+	# Every player, chain on or off, any source: so it sits above the chain test below.
+	scRateUnrated($client) if $request->isCommand ([ ['playlist'], ['newsong'] ]);
+
 	my $checklive = $prefs->client($client)->get('chainStatus');
 	if (!defined $checklive) {
 		$checklive = 0;
@@ -1628,6 +1950,46 @@ sub commandCallback {
 		$log->debug("We Paused :(\n");
 	}
 
+}
+
+# SET BASELINE LYRION RATING ON UNRATED TRACKS (1.4.0). When a track with no rating starts, give it the
+# baseline (1-100; empty = off) through
+# Ratings Light's own command, so RL's log, playlists and change notice all happen as for any rating.
+# Runs at newsong, before Alternative Play Count acts on this track: APC counts a play from a timer at
+# half way and a skip at the NEXT newsong (read in APC's _APCcommandCB), so the value is always there
+# first. A newsong for an in-song jump finds the track already rated and does nothing.
+my $scRateNoRLLogged = 0;
+sub scRateUnrated {
+	my $client = shift;
+	my $value = $prefs->get('baselineRating');
+	return unless defined $value && $value =~ /^\d+$/ && $value >= 1 && $value <= 100;
+	return if Slim::Music::Import->stillScanning; # RL refuses ratings during a scan anyway
+
+	if (!Slim::Utils::PluginManager->isEnabled('Plugins::RatingsLight::Plugin')) {
+		$log->error("Baseline rating is set, but Ratings Light is not enabled - nothing rated\n")
+			unless $scRateNoRLLogged++;
+		return;
+	}
+
+	my $track = Slim::Player::Playlist::track($client);
+	return unless blessed($track) && $track->can('id') && $track->can('urlmd5');
+	my $id = $track->id;
+	return unless defined $id && $id =~ /^\d+$/ && $id > 0; # library tracks only; stream-only items are not
+	return if Slim::Music::Info::isRemoteURL($track->url) && !defined($track->extid);
+
+	# Read the way RL reads it: tracks_persistent by urlmd5. No row = RL could not store one either.
+	my ($found, $rating);
+	eval {
+		my $sth = Slim::Schema->dbh->prepare('SELECT 1, rating FROM tracks_persistent WHERE urlmd5 = ?');
+		$sth->execute($track->urlmd5);
+		($found, $rating) = $sth->fetchrow_array();
+		$sth->finish();
+	};
+	return if $@ || !$found;
+	return if defined $rating && $rating > 0;
+
+	main::INFOLOG && $log->is_info && $log->info("Unrated track starting on " . $client->name . " - rating it $value: " . $track->url . "\n");
+	Slim::Control::Request::executeRequest(undef, ['ratingslight', 'setratingpercentnoclient', $id, $value]);
 }
 
 sub inSleepWindow {
@@ -1696,18 +2058,40 @@ sub ToggleInjector {
 	return;
 }
 
+# THE ONE PLACE the queuing mode is set - Controls, the iPeng menu and Copy all come here.
+# off = chainStatus 0 (queueMode kept for next time); chain / relay = chainStatus 1 + that queueMode.
+# queueMode is written BEFORE chainStatus, so the 'switched on' kickoff already sees the new mode.
+sub scSetQueueMode {
+	my ($client, $mode) = @_;
+	return unless $client && defined $mode;
+	my $cprefs = $prefs->client($client);
+	if ($mode eq 'off' || $mode eq '0') {
+		$cprefs->set('chainStatus', 0);
+	} elsif ($mode eq 'chain' || $mode eq 'relay' || $mode eq '1') {
+		$mode = 'chain' if $mode eq '1';
+		scRelayReset($client) if $mode eq 'relay' && (($cprefs->get('queueMode') // '') ne 'relay' || !$cprefs->get('chainStatus'));
+		$cprefs->set('queueMode', $mode);
+		$cprefs->set('chainStatus', 1);
+	}
+	$log->info("Queuing set to " . scQueueMode($client) . " for " . $client->name . "\n");
+}
+
 sub AutoStartMix {
 	my ($client, $item) = @_;
 
 	# Off means off. This is the only place a continuous mix is started and every surface passes through
 	# here. The greyed button on the Controls page is not the rule and never was.
 	if (!($prefs->client($client)->get('chainStatus') || 0)) {
-		$log->info("Start New Chain refused - the Chain is off for this player\n");
+		$log->info("Start New Chain/Relay refused - automatic queuing is off for this player\n");
 		return;
 	}
 
 	my $request = $client->execute ([ 'playlist', 'clear' ]);
 	$request->source('PLUGIN_MIPSTER');
+
+	# START NEW CHAIN / START NEW RELAY: the same random start from inside the Filter. Relay begins
+	# again at its first line; its first packet then seeds from this track.
+	scRelayReset ($client);
 
 	my $mypageurl = buildMIPReq ($client, '', { seedtype => 'none' });
 
@@ -1810,6 +2194,10 @@ sub webPages {
 	Slim::Web::Pages->addPageFunction ("$urlBase/powersearch.html", \&handleWebPowerSearch);
 	Slim::Web::HTTP::CSRF->protectURI("$urlBase/powersearch.html");
 
+	# MIP RELAY - like Power Search, reached only from MIP Controls.
+	Slim::Web::Pages->addPageFunction ("$urlBase/relay.html", \&handleWebRelay);
+	Slim::Web::HTTP::CSRF->protectURI("$urlBase/relay.html");
+
 	Slim::Web::Pages->addPageFunction ("$urlBase/scbatch.html", \&scBatchWeb);
 	Slim::Web::HTTP::CSRF->protectURI("$urlBase/scbatch.html");
 
@@ -1840,7 +2228,10 @@ sub handleWebQuickSettings {
 	}
 
 	if (defined $params->{chainStatus}) {
-		$prefs->client($client)->set('chainStatus', $params->{chainStatus});
+		scSetQueueMode($client, $params->{chainStatus} ? 'chain' : 'off');
+	}
+	if (defined $params->{queueMode}) {
+		scSetQueueMode($client, $params->{queueMode});
 	}
 
 	if (defined $params->{sleepStatus}) {
@@ -1871,7 +2262,7 @@ sub handleWebQuickSettings {
 	# interrupt whatever the other rooms are playing.
 	if ($params->{copyto}) {
 		my %chosen = map { $_ => 1 } split /,/, $params->{copyto};
-		my @mixprefs = qw(chainFilter chainRecipe chainSize chainStyle chainVariety chainRejectsize chainStatus);
+		my @mixprefs = qw(chainFilter chainRecipe chainSize chainStyle chainVariety chainRejectsize queueMode relayRows relayLength chainStatus);
 		my %vals = map { $_ => $prefs->client($client)->get($_) } @mixprefs;
 
 		# THE SEARCH TRAVELS WITH THE SELECTION. Copying a Power Search selection without the search
@@ -1886,9 +2277,11 @@ sub handleWebQuickSettings {
 			next if ($other->id eq $client->id);
 			next unless $chosen{$other->id};
 			foreach my $pref (@mixprefs) {
-				$prefs->client($other)->set($pref, $vals{$pref});
+				# A list (relayRows) is copied, not shared between two players' prefs.
+				$prefs->client($other)->set($pref, ref $vals{$pref} eq 'ARRAY' ? [ @{ $vals{$pref} } ] : $vals{$pref});
 			}
 			$prefs->client($other)->set('psSearch', $pssearch) if $carryps;
+			scRelayReset($other);   # its lines may have changed: rotation and debts start again
 			$copied++;
 		}
 		$log->info("Copy to chosen players: mix settings from " . $client->name . " written to $copied other player(s)");
@@ -1948,9 +2341,13 @@ sub handleWebQuickSettings {
 	$params->{receipes} = Plugins::MIPster::MipLists::getReceipesList();
 	$params->{moods} = Plugins::MIPster::MipLists::getMoodsList();
 
-	# STYLE AND VARIETY ARE SHOWN ONLY WITH NO RECIPE. MusicIP ignores both when a recipe is sent
-	# (reference doc §B.1); they are still stored and still sent either way - only hidden.
+	# STYLE AND VARIETY ARE SHOWN ONLY WITH NO RECIPE, and sent only then (scMixTail). Still stored.
 	$params->{screcipeset} = scIsNone($prefs->client($client)->get('chainRecipe')) ? 0 : 1;
+
+	# OFF / CHAIN / RELAY, and Relay's line under it. Relay is offered only on a host that can take it.
+	$params->{qmode} = scQueueMode($client);
+	$params->{relaycap} = scRelayAvailable();
+	$params->{relaystatus} = scRelayStatus($client);
 
 	return Slim::Web::HTTP::filltemplatefile ($htmlQuickSettings, $params);
 }
@@ -1969,6 +2366,7 @@ sub handleWebPowerSearch {
 
 	$params->{pscap} = Plugins::MIPster::PowerSearch::hostCapability(1);
 	$params->{playername} = $client->name;
+	Plugins::MIPster::PowerSearch::pruneDead($client);   # a dead search is erased on use, page included
 
 	if ($params->{pscap} ne 'ok') {
 		return Slim::Web::HTTP::filltemplatefile ($htmlPowerSearch, $params);
@@ -1982,8 +2380,13 @@ sub handleWebPowerSearch {
 		my $bad = Plugins::MIPster::PowerSearch::badCharacter ($search);
 		my $expr = Plugins::MIPster::PowerSearch::buildExpression ($search);
 
+		my @unready = Plugins::MIPster::PowerSearch::unreadyTags ($search);
+
 		if (defined $bad) {
 			$params->{psmessage} = sprintf (Slim::Utils::Strings::string('PLUGIN_MIPSTER_PS_BADCHAR'), $bad);
+		} elsif (@unready) {
+			# A tag with no row, or not yet written by an export, holds nothing worth testing a yield on.
+			$params->{psmessage} = sprintf (Slim::Utils::Strings::string('PLUGIN_MIPSTER_PS_TAGWAIT'), join(', ', @unready));
 		} elsif (!defined $expr) {
 			$params->{psmessage} = Slim::Utils::Strings::string('PLUGIN_MIPSTER_PS_EMPTY');
 		} else {
@@ -2021,16 +2424,59 @@ sub handleWebPowerSearch {
 		$hint = 'mm/dd/yyyy' if $f->{kind} eq 'date';
 		$hint = 'yyyy' if $f->{id} eq 'year';
 		$hint = '0-5'  if $f->{id} eq 'rating';
+		# A custom tag is labelled with its own name (mipgenre), as on the Advanced page.
+		my $label = defined $f->{name} ? $f->{name} : Slim::Utils::Strings::string($f->{label});
 		push @fields, {
 			id    => $f->{id},
 			kind  => $f->{kind},
 			hint  => $hint,
-			label => Slim::Utils::Strings::string($f->{label}),
+			label => $label,
 		};
 	}
 	$params->{psfields} = \@fields;
 
 	return Slim::Web::HTTP::filltemplatefile ($htmlPowerSearch, $params);
+}
+
+# MIP RELAY PAGE - per player, like Power Search. The lines (in order) and the packet length. Like Power
+# Search it draws a red line instead of the form on a host that cannot take an inline filter.
+sub handleWebRelay {
+	my ($client, $params) = @_;
+	$client = Slim::Player::Client::getClient ($params->{player});
+	return unless $client;
+
+	$params->{pscap} = Plugins::MIPster::PowerSearch::hostCapability(1);
+	$params->{playername} = $client->name;
+
+	my @fields = scRelayFields();
+	my %ok = map { $_->{'id'} => 1 } @fields;
+
+	if ($params->{relaysave}) {
+		my @rows = grep { $ok{$_} } map { s/^\s+|\s+$//gr } split /,/, ($params->{relayrows} // '');
+		my $len = $params->{relaylength} // 5;
+		$len = 5 unless $len =~ /^\d+$/;
+		$len = 3 if $len < 3;
+		$len = 10 if $len > 10;
+		$prefs->client($client)->set('relayRows', \@rows);
+		$prefs->client($client)->set('relayLength', $len);
+		scRelayReset($client);
+		$params->{relaymsg} = Slim::Utils::Strings::string(@rows ? 'PLUGIN_MIPSTER_RELAY_SAVED' : 'PLUGIN_MIPSTER_RELAY_NOROWS');
+		$params->{relaygood} = @rows ? 1 : 0;
+		$log->info("Relay lines for " . $client->name . ": " . (join(', ', @rows) || 'none') . ", packet $len\n");
+	}
+
+	# A saved line that is not available now (its tag no longer ready) is drawn as itself, marked, so it
+	# is never silently turned into another field; at play time it is skipped like a missing value.
+	my @rows = scRelayRows($client);
+	foreach my $r (@rows) {
+		next if $ok{$r}++;
+		push @fields, { id => $r, label => sprintf(Slim::Utils::Strings::string('PLUGIN_MIPSTER_RELAY_UNAVAIL'), $r) };
+	}
+	$params->{relayfields} = \@fields;
+	$params->{relayrowlist} = \@rows;
+	$params->{relaylength} = scRelayLength($client);
+
+	return Slim::Web::HTTP::filltemplatefile ($htmlRelay, $params);
 }
 
 sub scLVNoTrack {
@@ -2065,6 +2511,9 @@ sub handleWebList {
 		my $lvstamp = Plugins::MIPster::Breakout::scStampDate(
 			$prefs->client($client)->get('mipLastCall') // 0);
 		$params->{'mode'} = 'Last MIP Response' . (length $lvstamp ? ': ' . $lvstamp : '');
+		# Relay's held line, on its own line under the heading (1.4.3): appended to the heading it wrapped
+		# in the narrow title box over the candidate rows.
+		$params->{'relaystatus'} = scRelayStatus($client);
 
 		my $master = Slim::Player::Sync::isMaster($client); # Returns 1 if true
 		my $slave = Slim::Player::Sync::isSlave($client); # Returns 1 if true
@@ -2155,6 +2604,7 @@ my $scMIPExportStartTime = 0;
 my $scMIPExportAborted = 0;
 my $scMIPExportErrors = 0;
 my $scMIPExportFlushed = 0;
+my $scMIPTagsDone = undef;   # the tag fields this export wrote in full; set by scMIPTagsWrite
 my @scMIPExportSongs = ();
 
 sub scMIPExportInitPrefs {
@@ -2177,6 +2627,15 @@ sub scMIPExportInitPrefs {
 	# exportResult and exportLastMessage are NOT reset here. They hold how the last export ended and
 	# when, and the Exports page shows them until the next export ends - across restarts too.
 	$prefs->set('exportInprogress', 0);
+
+	# WHICH CUSTOM TAGS AN EXPORT HAS FINISHED WRITING. Power Search offers a tag only when it has a
+	# row AND is in this list. First start of 1.4.1: seeded with the current rows, which earlier
+	# exports have already been writing every night (assumed, not checked per tag).
+	$prefs->set('customTagsWritten', [ scTagChosen() ]) unless ref $prefs->get('customTagsWritten') eq 'ARRAY';
+	if (ref $prefs->get('customTagsKnown') ne 'ARRAY') {
+		my %k = map { $_ => 1 } (scTagRows(), @{ $prefs->get('customTagsWritten') || [] });
+		$prefs->set('customTagsKnown', [ sort keys %k ]);
+	}
 
 	$prefs->setValidate({'validator' => \&scMIPExportIsTime}, 'exportTime');
 
@@ -2216,6 +2675,7 @@ sub scMIPExportRun {
 	$scMIPExportAborted = 0;
 	$scMIPExportErrors = 0;
 	$scMIPExportFlushed = 0;
+	$scMIPTagsDone = undef;
 
 	my ($mip_hostname, $mip_port, $mip_timeout) = scMIPExportTarget();
 
@@ -2314,6 +2774,12 @@ sub scMIPExportRun {
 	} else {
 		$prefs->set('exportResult', 1);
 		$prefs->set('exportLastMessage', Slim::Utils::Strings::string('PLUGIN_MIPSTER_EXPORT_LAST_DONE', $ended));
+	}
+
+	# THE TAGS COUNT AS WRITTEN only when their writing ran to the end AND the flush saved it.
+	if ($scMIPExportFlushed && !$scMIPExportAborted && ref $scMIPTagsDone eq 'ARRAY') {
+		$prefs->set('customTagsWritten', [ @$scMIPTagsDone ]);
+		main::INFOLOG && $log->is_info && $log->info("MIP custom tags written: ".(join(', ', @$scMIPTagsDone) || 'none')."\n");
 	}
 
 	if ($scMIPExportAborted) {
@@ -2556,38 +3022,85 @@ sub scMIPExportPostScanDelayed {
 }
 
 # ================================================================================================
-# MIP CUSTOM TAGS. Each export writes every chosen field, for every track in MusicIP's library, as a
-# custom field named 'mip' + field (mipgenre, mipartist...). The value is MusicIP's OWN string for that
-# field, split at ';', each value CamelCased into one word, duplicates dropped ignoring case, joined by
-# spaces - so overlap() in a recipe counts shared VALUES, not shared words (reference doc §D).
-# Same rule as MIP_test_scripts\keyfield_perf.py backfill, on purpose: the 2026-11-14 backfill and
-# this export must produce identical strings, or recipes would see two spellings.
+# MIP CUSTOM TAGS - "Send Lyrion tags to MIP Custom Tags" (1.4.1). Each export writes every chosen
+# field, for every Lyrion library track that has a value, into the MusicIP cache as a custom field
+# named 'mip' + field (mipgenre, mipcomposer, mipmood...). THE SOURCE IS LYRION ONLY: its genres, its
+# contributor roles (the fixed six plus any user-defined role), and CustomTagImporter's tags. Lyrion
+# already holds each value separately (split at the server's own splitList), so each value is CamelCased
+# into one word, duplicates dropped ignoring case, joined by spaces - and overlap() in a recipe or an
+# 'is' in Power Search matches whole VALUES, not words (reference doc §D).
 #
-# The paths come from MusicIP's own library read, not from Lyrion: the backfill wrote 109,364 tracks
-# on MusicIP's paths with no failure, where Lyrion's paths draw about 25 refusals on the stats.
-# No value means no write - a value already in the cache is left as it is.
+# The track is found in MusicIP by the stats export's own path conversion (scMIPExportPath), so a
+# track MusicIP refuses for the stats is refused here too. No value means no write - a value already in
+# the cache is left as it is.
 # ================================================================================================
 
-# THE OFFERED FIELDS. Only these arrive ';'-joined in /api/songs (Debian mip, 2026-11-14). Conductor
-# was never joined and comments is empty in this cache, so neither is offered. An offered field with
-# no row is CLEARED by the export (scMIPTagsClear): removing a row is how a tag is removed.
-my @scTagFields = (
-	{ id => 'genre',     label => 'PLUGIN_MIPSTER_PS_F_GENRE'     },
-	{ id => 'artist',    label => 'PLUGIN_MIPSTER_PS_F_ARTIST'    },
-	{ id => 'composer',  label => 'PLUGIN_MIPSTER_PS_F_COMPOSER'  },
-	{ id => 'orchestra', label => 'PLUGIN_MIPSTER_PS_F_ORCHESTRA' },
-	{ id => 'lyricist',  label => 'PLUGIN_MIPSTER_TAGS_F_LYRICIST' },
-);
+# THE OFFERED FIELDS, built from Lyrion every time they are asked for: cheap, and a role or a
+# CustomTagImporter tag added there appears here with nothing else to do. id = the tag name less 'mip',
+# letters and digits only. A CustomTagImporter tag whose id collides with one above is not offered.
+# An offered field with no row is CLEARED by the export (scMIPTagsClear): removing a row is how a tag
+# is removed.
+sub scTagFields {
+	my @out = ({ id => 'genre', label => (Slim::Utils::Strings::stringExists('GENRES') ? Slim::Utils::Strings::string('GENRES') : 'Genres'), src => 'genre' });
+	my %seen = (genre => 1);
 
-sub scTagFields { return @scTagFields; }
+	my @roles = eval { Slim::Schema::Contributor->contributorRoles() };
+	foreach my $role (@roles) {
+		my $id = lc $role;
+		$id =~ s/[^a-z0-9]//g;
+		next if !length $id || $seen{$id}++;
+		# typeToRole answers the name itself for an unknown role (Lyrion 9.1 source), so only a number counts.
+		my $rid = eval { Slim::Schema::Contributor->typeToRole($role) };
+		next unless defined $rid && $rid =~ /^\d+$/;
+		my $label = Slim::Utils::Strings::stringExists($role) ? Slim::Utils::Strings::string($role) : ucfirst(lc $role);
+		push @out, { id => $id, label => $label, src => 'role', role => $rid };
+	}
 
-# The chosen rows, cleaned: only offered fields, each once, in the order saved.
-sub scTagChosen {
+	my $cti = preferences('plugin.customtagimporter')->get('customtags');
+	foreach my $tag (split /\s*,\s*/, (defined $cti ? $cti : '')) {
+		next unless length $tag;
+		my $id = lc $tag;
+		$id =~ s/[^a-z0-9]//g;
+		next if !length $id || $seen{$id}++;
+		push @out, { id => $id, label => $tag, src => 'cti', attr => uc $tag };
+	}
+
+	return @out;
+}
+
+# EVERY ROW ON THE ADVANCED PAGE, offered or not, each once, in the order saved. A row whose source
+# has gone (CustomTagImporter or its tag removed) stays here until the user removes it.
+sub scTagRows {
 	my $chosen = $prefs->get('customTags');
 	return () unless ref $chosen eq 'ARRAY';
-	my %ok = map { $_->{'id'} => 1 } @scTagFields;
 	my %seen;
-	return grep { $ok{$_} && !$seen{$_}++ } @$chosen;
+	return grep { defined $_ && /^[a-z0-9]+$/ && !$seen{$_}++ } @$chosen;
+}
+
+# The rows that can be written: the ones Lyrion still offers.
+sub scTagChosen {
+	my %ok = map { $_->{'id'} => 1 } scTagFields();
+	return grep { $ok{$_} } scTagRows();
+}
+
+# Rows whose source is gone: kept, marked on the page, not written, not offered in Power Search, and NOT
+# cleared - a plugin switched off for an upgrade must not wipe tags. Removing the row clears it.
+sub scTagGone {
+	my %ok = map { $_->{'id'} => 1 } scTagFields();
+	return grep { !$ok{$_} } scTagRows();
+}
+
+# EVERY TAG MIPSTER HAS WRITTEN (customTagsKnown), whatever its source - so a tag can be cleared even when
+# Lyrion no longer offers its source. Added when an export writes it, dropped once MusicIP confirms it is
+# empty. Seeded on the first 1.4.2 start from the rows and customTagsWritten.
+sub scTagKnownAdd {
+	my %k = map { $_ => 1 } @{ $prefs->get('customTagsKnown') || [] };
+	$k{$_} = 1 foreach @_;
+	$prefs->set('customTagsKnown', [ sort keys %k ]);
+}
+sub scTagKnownDrop {
+	my %drop = map { $_ => 1 } @_;
+	$prefs->set('customTagsKnown', [ grep { !$drop{$_} } @{ $prefs->get('customTagsKnown') || [] } ]);
 }
 
 # One value as one word: accents stripped, '&' and every other non-letter-or-digit split, each piece
@@ -2600,81 +3113,78 @@ sub scTagCamel {
 	return join '', map { ucfirst $_ } grep { length } split /[^0-9A-Za-z]+/, $v;
 }
 
-# The whole field: split at ';', each value one word, duplicates out ignoring case, space-joined.
-# Mirrors key_value() in keyfield_perf.py. Takes MusicIP's raw bytes.
-sub scTagValue {
-	my $raw = shift;
-	return '' unless defined $raw && length $raw;
-	my $text = Encode::decode('UTF-8', $raw);
+# A track's values for one field: each CamelCased, empty ones and duplicates (ignoring case) out,
+# space-joined. Lyrion's database hands back characters, not bytes.
+sub scTagJoin {
 	my (@out, %seen);
-	foreach my $part (split /;/, $text) {
-		$part =~ s/^\s+|\s+$//g;
-		my $c = scTagCamel($part);
+	foreach my $v (@_) {
+		next unless defined $v;
+		my $c = scTagCamel($v);
 		push @out, $c if length $c && !$seen{lc $c}++;
 	}
 	return join ' ', @out;
 }
 
-# ONE READ OF THE WHOLE LIBRARY, /api/songs?extended=1, to a file in Lyrion's cache folder rather than
-# into memory (tens of MB). Each track is handed to $each as a hash of the wanted fields plus 'file',
-# all raw bytes. Returns the number of tracks, or undef if the read failed.
-sub scMIPReadLibrary {
-	my ($mip_hostname, $mip_port, $each) = @_;
+# ONE READ PER FIELD from Lyrion's own database: url => [values], library audio files only. The whole
+# answer is read before any write, so no statement is left open across the event loop.
+# Returns undef if the read failed.
+sub scTagRead {
+	my $f = shift;
 
-	my $tmp = File::Spec->catfile(preferences('server')->get('cachedir'), 'mipster_library.txt');
-	my $http = LWP::UserAgent->new;
-	$http->timeout(600);
-	my $url = "http://$mip_hostname:$mip_port/api/songs?extended=1";
-	my $response = $http->get($url, ':content_file' => $tmp);
-	if (!$response->is_success) {
-		$log->warn("MusicIP did not answer the library read at $url\n");
-		unlink $tmp;
-		return undef;
+	my ($sql, @bind);
+	if ($f->{'src'} eq 'genre') {
+		$sql = 'SELECT tracks.url, genres.name FROM tracks'
+			. ' JOIN genre_track ON genre_track.track = tracks.id'
+			. ' JOIN genres ON genres.id = genre_track.genre';
+	} elsif ($f->{'src'} eq 'role') {
+		$sql = 'SELECT tracks.url, contributors.name FROM tracks'
+			. ' JOIN contributor_track ON contributor_track.track = tracks.id AND contributor_track.role = ?'
+			. ' JOIN contributors ON contributors.id = contributor_track.contributor';
+		@bind = ($f->{'role'});
+	} else {
+		$sql = 'SELECT tracks.url, customtagimporter_track_attributes.value FROM tracks'
+			. ' JOIN customtagimporter_track_attributes ON customtagimporter_track_attributes.track = tracks.id'
+			. " AND customtagimporter_track_attributes.type = 'customtag' AND customtagimporter_track_attributes.attr = ?";
+		@bind = ($f->{'attr'});
 	}
+	$sql .= ' WHERE ifnull(tracks.remote,0) = 0 AND tracks.audio = 1 ORDER BY tracks.id';
 
-	my $fh;
-	if (!open($fh, '<:raw', $tmp)) {
-		$log->warn("Could not open the MusicIP library read $tmp; $!\n");
-		return undef;
-	}
-	my $count = 0;
-	my %cur;
-	while (1) {
-		my $line = <$fh>;
-		if (!defined $line || $line =~ /^\s*$/) {
-			if (defined $cur{'file'} && length $cur{'file'}) {
-				$count++;
-				$each->(\%cur);
-			}
-			%cur = ();
-			last if !defined $line;
-			next;
+	my %byurl;
+	eval {
+		my $sth = Slim::Schema->dbh->prepare($sql);
+		$sth->execute(@bind);
+		my ($url, $value);
+		$sth->bind_columns(undef, \$url, \$value);
+		while ($sth->fetch()) {
+			push @{ $byurl{$url} }, $value if defined $url && defined $value;
 		}
-		$line =~ s/\r?\n$//;
-		my ($k, $v) = split / /, $line, 2;
-		$cur{$k} = $v unless exists $cur{$k};
+		$sth->finish();
+	};
+	if ($@) {
+		$log->warn("MusicIP export - could not read mip$f->{'id'} from Lyrion; $@\n");
+		return undef;
 	}
-	close $fh;
-	unlink $tmp;
-	return $count;
+	return \%byurl;
 }
 
-# CLEARING. For each offered field with NO row, ask MusicIP which tracks still hold its 'mip' tag and
+# CLEARING. For each tag with NO row - offered by Lyrion, or ever written by MIPster (customTagsKnown) even
+# if its source is gone - ask MusicIP which tracks still hold its 'mip' tag and
 # empty it on those tracks only (an empty value clears a custom field - reference doc, open item 13).
-# The library read cannot do this: custom fields are not in /api/songs?extended=1. The question is an
-# inline Power Search, so only the Mixer answers it; anything else (headless: 'No such filter') skips
-# the clearing for this export, logged, not counted as an error - the next export asks again. Nothing
-# holding the tag answers empty, about 0.3 s per field. Runs inside the export, before the writes and
-# before the one flush; same Abort, pause and error count.
+# The question is an inline Power Search, so only the Mixer answers it; anything else (headless: 'No
+# such filter') skips the clearing for this export, logged, not counted as an error - the next export
+# asks again. Nothing holding the tag answers empty, about 0.3 s per field. Runs inside the export,
+# before the writes and before the one flush; same Abort, pause and error count.
 sub scMIPTagsClear {
 	my ($mip_hostname, $mip_port, $mip_timeout) = @_;
 
-	my %chosen = map { $_ => 1 } scTagChosen();
+	my %rows = map { $_ => 1 } scTagRows();
+	my %cand = map { $_->{'id'} => 1 } scTagFields();
+	$cand{$_} = 1 foreach @{ $prefs->get('customTagsKnown') || [] };
 	my $http = LWP::UserAgent->new;
 	my $sent = 0;
 
-	foreach my $f (grep { !$chosen{$_->{'id'}} } @scTagFields) {
-		my $key = "mip$f->{'id'}";
+	foreach my $id (sort grep { !$rows{$_} } keys %cand) {
+		my $key = "mip$id";
 		$http->timeout(600);
 		my $query = URI::Escape::uri_escape_utf8('?strlen(field "' . $key . '") > 0');
 		my $response = $http->get("http://$mip_hostname:$mip_port/api/songs?filter=$query");
@@ -2684,7 +3194,10 @@ sub scMIPTagsClear {
 			next;
 		}
 		my @paths = grep { length } map { s/\r$//r } split /\n/, $response->content;
-		next unless @paths;
+		if (!@paths) {
+			scTagKnownDrop($id);   # MusicIP says nothing holds it: gone, stop asking
+			next;
+		}
 
 		main::INFOLOG && $log->is_info && $log->info("MusicIP export - clearing $key (no row) on " . scalar(@paths) . " tracks\n");
 		$http->timeout($mip_timeout);
@@ -2697,53 +3210,67 @@ sub scMIPTagsClear {
 			return if $scMIPExportAborted;
 		}
 		main::INFOLOG && $log->is_info && $log->info("MusicIP export - $key cleared, " . ($scMIPExportErrors - $errorsbefore) . " refused\n");
+		# Dropped from the record only on the next export's empty answer, so a refused write is retried.
 	}
 }
 
-# One write per track per chosen field. Called from the export only. Uses the export's own Abort,
-# pause, error count and log lines.
+# One write per track per chosen field, field by field. Called from the export only. Uses the export's
+# own Abort, pause, error count and log lines. A field whose Lyrion read failed is not counted as
+# written, so Power Search does not offer it on the strength of this export.
 sub scMIPTagsWrite {
 	my ($mip_hostname, $mip_port, $mip_timeout) = @_;
 
 	scMIPTagsClear($mip_hostname, $mip_port, $mip_timeout);
 	return if $scMIPExportAborted;
 
-	my @fields = scTagChosen();
-	return unless @fields;
+	my %byid = map { $_->{'id'} => $_ } scTagFields();
+	my @fields = map { $byid{$_} } scTagChosen();
+	if (!@fields) {
+		$scMIPTagsDone = [];
+		return;
+	}
 
-	main::INFOLOG && $log->is_info && $log->info("MusicIP export - writing custom tags: ".join(', ', map { "mip$_" } @fields)."\n");
+	main::INFOLOG && $log->is_info && $log->info("MusicIP export - writing custom tags from Lyrion: ".join(', ', map { "mip$_->{'id'}" } @fields)."\n");
 
 	my $http = LWP::UserAgent->new;
 	$http->timeout($mip_timeout);
-	my $started = time();
 	my $sent = 0;
-	my $errorsbefore = $scMIPExportErrors;
+	my @done;
 
-	my $tracks = scMIPReadLibrary($mip_hostname, $mip_port, sub {
-		my $track = shift;
-		return if $scMIPExportAborted;
+	foreach my $f (@fields) {
+		my $started = time();
+		my $errorsbefore = $scMIPExportErrors;
+		my $key = "mip$f->{'id'}";
 
-		# MusicIP's path as MusicIP gave it, raw UTF-8 bytes. Plain uri_escape is right HERE: on bytes it
-		# can never die and it percent-encodes the UTF-8 exactly as MusicIP wants. Not decoded, not
-		# re-encoded (the rule in scMIPPath).
-		my $song = URI::Escape::uri_escape($track->{'file'});
+		my $byurl = scTagRead($f);
+		if (!$byurl) {
+			$scMIPExportErrors++;
+			next;
+		}
 
-		foreach my $f (@fields) {
-			my $value = scTagValue($track->{$f});
+		scTagKnownAdd($f->{'id'});   # recorded BEFORE the first write, so even an aborted one can be cleared
+		my $writes = 0;
+		foreach my $url (keys %$byurl) {
+			my $value = scTagJoin(@{ $byurl->{$url} });
 			next unless length $value;
-			scMIPExportCall($http, "http://$mip_hostname:$mip_port/api/setSongField?song=$song&key=mip$f&value=".URI::Escape::uri_escape($value), "mip$f", $track->{'file'});
+			my $song = scMIPExportPath($url);
+			if (!defined $song || !length $song) {
+				$scMIPExportErrors++;
+				next;
+			}
+			scMIPExportCall($http, "http://$mip_hostname:$mip_port/api/setSongField?song=$song&key=$key&value=".URI::Escape::uri_escape($value), $key, $song);
+			$writes++;
 			main::idleStreams();
 			scMIPPause(\$sent, \$scMIPExportAborted);
 			return if $scMIPExportAborted;
 		}
-	});
 
-	if (!defined $tracks) {
-		$scMIPExportErrors++;
-		return;
+		push @done, $f->{'id'};
+		main::INFOLOG && $log->is_info && $log->info("MusicIP export - $key: $writes writes over ".scalar(keys %$byurl)." tracks, "
+			.($scMIPExportErrors - $errorsbefore)." refused, ".(time() - $started)." seconds\n");
 	}
-	main::INFOLOG && $log->is_info && $log->info("MusicIP export - custom tags: $sent writes over $tracks tracks, "
-		.($scMIPExportErrors - $errorsbefore)." refused, ".(time() - $started)." seconds\n");
+
+	$scMIPTagsDone = [ @done ] unless $scMIPExportAborted;
 }
 
 # The stats' pause, shared: one second every 30,000 writes so MusicIP can compute a waiting mix.

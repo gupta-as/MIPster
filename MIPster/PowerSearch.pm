@@ -23,6 +23,13 @@
 #   * DATES ARE MILLISECONDS since 1970, not seconds. A seconds-scale number is smaller than every
 #     stored value, so '> seconds' silently matches the whole library. This is the trap in the file.
 #   * MusicIP has no range operator. A range row is built from two conditions.
+#   * CUSTOM TAGS (mipgenre, mipcomposer, mipmood...) are Lyrion's tags, each value as ONE CamelCased
+#     word, space-joined (Plugin.pm scTagJoin). 'is' = overlap(field "x", "V") > 0, a whole-value match: Funk, not
+#     JazzFunk. 'contains' stays a substring match. '=' would compare the WHOLE string and miss every
+#     track with a second value (measured 2026-11-27, Cat Stevens: = "FolkRock" 0, overlap 12).
+#     The typed value goes through the export's own scTagCamel, so R.D. Burman = rdburman = RDBurman
+#     (overlap is case-insensitive; raw "R.D. Burman" matches nothing - measured 2026-11-27).
+#     'missing' = strlen(field "x") = 0 (same track as composer = "" on Cat Stevens, 2026-11-27).
 
 package Plugins::MIPster::PowerSearch;
 
@@ -75,10 +82,78 @@ my @FIELDS = (
 
 my %FIELDBYID = map { $_->{id} => $_ } @FIELDS;
 
-sub fields { return \@FIELDS; }
+# THE CUSTOM TAG FIELDS are not in the table: they come from the Advanced page's MIP Custom Tags rows.
+# id = the tag's own name (mipgenre). One is READY only when it has a row AND an export has finished
+# writing it since the row was added (customTagsWritten, kept by Plugin.pm). Before that the tag is
+# empty or stale, so a search using it would mix from nothing.
+sub tagField {
+	my $id = shift;
+	return undef unless defined $id && $id =~ /^mip([a-z0-9]+)$/;
+	my $base = $1;
+	return undef unless grep { $_->{id} eq $base } Plugins::MIPster::Plugin::scTagFields();
+	return { id => $id, mip => "field \"$id\"", kind => 'tag', name => $id };
+}
+
+sub tagReady {
+	my $id = shift;
+	return 0 unless tagField($id);
+	(my $base = $id) =~ s/^mip//;
+	my %chosen = map { $_ => 1 } Plugins::MIPster::Plugin::scTagChosen();
+	my $done = $prefs->get('customTagsWritten');
+	my %written = map { $_ => 1 } (ref $done eq 'ARRAY' ? @$done : ());
+	return ($chosen{$base} && $written{$base}) ? 1 : 0;
+}
+
+# The tag fields a search uses that are not ready. Empty list = the search can run. ANY 'mip' name
+# counts, offered or not, so a tag Lyrion no longer offers kills the search instead of its line
+# silently dropping out (which would widen the search).
+sub unreadyTags {
+	my $search = shift;
+	my (@out, %seen);
+	foreach my $set (@{ (ref $search eq 'HASH' && $search->{sets}) || [] }) {
+		foreach my $row (@{ $set->{rows} || [] }) {
+			my $f = $row->{f} // '';
+			next unless $f =~ /^mip[a-z0-9]+$/;
+			push @out, $f if !tagReady($f) && !$seen{$f}++;
+		}
+	}
+	return @out;
+}
+
+# The fields for the page, in the user's order (2026-11-27): every READY tag first, in the Advanced
+# page's order, then the text fields, then numbers and dates. No divider. A saved search using a tag
+# that is not ready never reaches the page - pruneDead erases it first.
+sub fields {
+	my @tags;
+	foreach my $base (Plugins::MIPster::Plugin::scTagChosen()) {
+		my $id = "mip$base";
+		push @tags, tagField($id) if tagReady($id);
+	}
+	return [ @tags, @FIELDS ];
+}
+
+# A DEAD SEARCH IS ERASED ON USE (FROM USER, 2026-11-27): one that uses a tag which is not ready - its
+# row removed on Advanced, or removed and added back and not yet re-written. Only the player in hand is
+# looked at, when something uses its Power Search (a mix, Controls, the iPeng menu, the page). The
+# search is deleted and the player's Filter set to (None). No message. Returns 1 if it erased.
+sub pruneDead {
+	my $client = shift;
+	return 0 unless $client;
+	my $search = savedSearch($client) or return 0;
+	return 0 unless unreadyTags($search);
+	clearSaved($client);
+	$prefs->client($client)->set('chainFilter', 0) if isPowerSearch($prefs->client($client)->get('chainFilter'));
+	$log->info("Power Search erased for " . (eval { $client->name } // 'a player') . ": it used a tag that is no longer ready\n");
+	return 1;
+}
 sub minFloor { return PS_MINFLOOR; }
 sub minStart { return PS_MINSTART; }
-sub fieldById { my $id = shift; return (defined $id && exists $FIELDBYID{$id}) ? $FIELDBYID{$id} : undef; }
+sub fieldById {
+	my $id = shift;
+	return undef unless defined $id;
+	return $FIELDBYID{$id} if exists $FIELDBYID{$id};
+	return tagField($id);
+}
 
 sub psKey { return PS_KEY; }
 sub psLabel { return sprintf('(%s)', Slim::Utils::Strings::string('PLUGIN_MIPSTER_PS_DROPDOWN')); }
@@ -211,6 +286,20 @@ sub clauseFor {
 	my $op = defined $row->{op} ? $row->{op} : '';
 	my $m  = $field->{mip};
 
+	if ($field->{kind} eq 'tag') {
+		return "(strlen($m) = 0)" if $op eq 'missing';
+
+		# THE EXPORT'S OWN CONVERSION, so what is typed and what is stored are spelled one way.
+		my $v = Plugins::MIPster::Plugin::scTagCamel(defined $row->{v} ? $row->{v} : '');
+		return undef unless length $v;
+
+		return "($m contains \"$v\")"          if $op eq 'contains';
+		return "not ($m contains \"$v\")"      if $op eq 'omits';
+		return "(overlap($m, \"$v\") > 0)"     if $op eq 'is';
+		return "not (overlap($m, \"$v\") > 0)" if $op eq 'isnot';
+		return undef;
+	}
+
 	if ($field->{kind} eq 'text') {
 		return "($m = $field->{missing})" if $op eq 'missing';
 
@@ -322,8 +411,11 @@ sub clearSaved {
 
 # What buildMIPReq sends. Undef means there is nothing usable, and the caller falls back to no
 # filter at all rather than sending something MusicIP would ignore.
+#
+# A SEARCH USING A CUSTOM TAG THAT IS NOT READY is dead: erased here (pruneDead), Filter to (None).
 sub activeExpression {
 	my $client = shift;
+	return undef if pruneDead($client);
 	my $search = savedSearch($client) or return undef;
 	return undef if hostCapability() ne 'ok';
 	return buildExpression($search);

@@ -5,7 +5,8 @@
 
 # THE ADVANCED PAGE (the module keeps its old name, SettingsExports, and its header). It holds what the
 # user almost never changes: the rating bands with Restore Defaults, SQLite Timeout, Pause before Next
-# Fetch, and MIP Custom Tags. One Save. The bands are validated AS A SET - each must start higher than
+# Fetch, and MIP Custom Tags, with the Baseline Rating section between the bands and SQLite Timeout. A
+# bad baseline refuses the page too. Restore Defaults only fills the band boxes; Apply saves them. One Save. The bands are validated AS A SET - each must start higher than
 # the one before - and a set that fails refuses the WHOLE page: a half-saved page is worse than a
 # refused one. The export controls are on the Basic page (Settings.pm).
 
@@ -76,21 +77,22 @@ sub handler {
 	 my ( $class, $client, $params ) = @_;
 
 	 my @offered = Plugins::MIPster::Plugin::scTagFields();
+	 # A row whose source is gone can be KEPT (or removed), never newly added - it is not in the list.
+	 my @gone = Plugins::MIPster::Plugin::scTagGone();
 	 my %ok = map { $_->{'id'} => 1 } @offered;
+	 $ok{$_} = 1 foreach @gone;
 
-	 # Restore Defaults is its own button and does not go through the validator - the stock scale is
-	 # valid by definition, and needing a valid page in order to get back to a valid page would be a
-	 # trap. It writes and returns; nothing else on the page is saved by that press.
-	 if ( $params->{'screstorebands'} ) {
-		foreach my $key (keys %BANDDEFAULTS) {
-			$prefs->set( $key, $BANDDEFAULTS{$key} );
-		}
-		$log->info("Rating bands restored to the stock scale\n");
-		$params->{'scbandsrestored'} = 1;
-
-	 } elsif ( $params->{'saveSettings'} ) {
+	 # Restore Defaults saves nothing: the page fills the six band boxes from banddefaults (below) and
+	 # Apply saves them through the normal check, like any other edit.
+	 if ( $params->{'saveSettings'} ) {
 		my ($bandsok, $why) = scValidateBands($params);
-		if ($bandsok) {
+		my $baseline = $params->{'baselineRating'} // '';
+		$baseline =~ s/^\s+|\s+$//g;
+		my $baselineok = ($baseline eq '' || ($baseline =~ /^\d+$/ && $baseline >= 1 && $baseline <= 100)) ? 1 : 0;
+		if ($bandsok && $baselineok) {
+			# BASELINE RATING - empty is off; otherwise 1-100, stored without leading zeros.
+			$prefs->set( 'baselineRating', $baseline eq '' ? '' : $baseline + 0 );
+
 			foreach my $key (keys %BANDDEFAULTS) {
 				$prefs->set( $key, $params->{$key} );
 			}
@@ -111,7 +113,18 @@ sub handler {
 				push @chosen, $v if $ok{$v} && !$seen{$v}++;
 			}
 			$prefs->set('customTags', \@chosen);
+
+			# A REMOVED ROW STOPS COUNTING AS WRITTEN AT ONCE, so adding it back waits for the next
+			# export (its values may have been cleared meanwhile). A new row is not written yet either.
+			my %keep = map { $_ => 1 } @chosen;
+			my $done = $prefs->get('customTagsWritten');
+			$prefs->set('customTagsWritten', [ grep { $keep{$_} } (ref $done eq 'ARRAY' ? @$done : ()) ]);
 			main::INFOLOG && $log->is_info && $log->info("MIP custom tags set to: ".(join(', ', @chosen) || 'none')."\n");
+
+		} elsif ($bandsok) {
+			$log->error("Baseline rating refused (value '$baseline') - it must be empty or a whole number "
+				. "from 1 to 100. NOTHING on this page was saved.\n");
+			$params->{'scbaselineerror'} = 1;
 
 		} else {
 			$log->error("MusicIP rating bands refused ($why) - each band must start higher than the "
@@ -120,13 +133,17 @@ sub handler {
 		}
 	 }
 
-	 foreach my $key ((keys %BANDDEFAULTS), @ADVPREFS) {
+	 foreach my $key ((keys %BANDDEFAULTS), @ADVPREFS, 'baselineRating') {
 		$params->{'prefs'}->{$key} = $prefs->get($key);
 	 }
 
-	 my $chosen = $prefs->get('customTags');
-	 $params->{'tagchosen'} = [ grep { $ok{$_} } (ref $chosen eq 'ARRAY' ? @$chosen : ()) ];
-	 $params->{'tagfields'} = [ map { { id => $_->{'id'}, label => Slim::Utils::Strings::string($_->{'label'}) } } @offered ];
+	 $params->{'banddefaults'} = { %BANDDEFAULTS };
+
+	 $params->{'tagchosen'} = [ Plugins::MIPster::Plugin::scTagRows() ];
+	 # Labels are already text: Lyrion's own role and genre names, or the CustomTagImporter tag as typed there.
+	 $params->{'tagfields'} = [ (map { { id => $_->{'id'}, label => $_->{'label'} } } @offered),
+		(map { { id => $_, label => sprintf(Slim::Utils::Strings::string('PLUGIN_MIPSTER_TAGS_GONE'), "mip$_") } }
+			Plugins::MIPster::Plugin::scTagGone()) ];
 
 	 return $class->SUPER::handler( $client, $params );
 }

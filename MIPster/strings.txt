@@ -17,7 +17,7 @@ PLUGIN_MIPSTER_MENU_SLEEP_DISABLED
 PLUGIN_MIPSTER_MENU_SLEEP_ENABLE
 	EN	Auto Sleep Enabled
 PLUGIN_MIPSTER_JIVE_STATUS
-	EN	Chain
+	EN	Automatic queuing
 PLUGIN_MIPSTER_JIVE_SLEEP
 	EN	Auto Sleep
 PLUGIN_MIPSTER_JIVE_MIXSTYLE
@@ -41,13 +41,13 @@ PLUGIN_MIPSTER_START
 PLUGIN_MIPSTER_WEB_MAIN_DELAY
 	EN	Pause before Next Fetch
 PLUGIN_MIPSTER_WEB_MAIN_DELAYDESC
-	EN	MIPster request can fail without the Now Playing list getting updated. A minimum of 1 second is set. If queuing is erratic or slow, try increasing it
+	EN	Seconds MIPster waits after a track starts before asking for the next one. Too short and Lyrion may still report the old position, so nothing is queued. Minimum 1. If queuing is erratic, increase it.
 PLUGIN_MIPSTER_WEB_FILTER
 	EN	Filter
 PLUGIN_MIPSTER_WEB_RECIPE
 	EN	Recipe
 PLUGIN_MIPSTER_WEB_QS_RECIPENOTE
-	EN	With a recipe chosen, MusicIP ignores Style and Variety, so they are shown under Mix Settings and in the player menu only when Recipe is (None).
+	EN	With a recipe chosen, Style and Variety are neither shown nor sent to MusicIP (it was found to ignore them with a recipe). They appear under Mix Settings and in the player menu only when Recipe is (None).
 PLUGIN_MIPSTER_BATCH_SONG
 	EN	Play MIP Song Batch
 PLUGIN_MIPSTER_BATCH_ALBUM
@@ -118,6 +118,10 @@ PLUGIN_MIPSTER_LIVEVIEW
 	EN	MIP Live View
 PLUGIN_MIPSTER_LV_USEASNEXT
 	EN	Use as Next Track
+PLUGIN_MIPSTER_LV_MORE
+	EN	More
+PLUGIN_MIPSTER_LV_LESS
+	EN	Less
 PLUGIN_MIPSTER_LV_REPLACING
 	EN	Replacing...
 PLUGIN_MIPSTER_LV_NEVERPLAYED
@@ -149,15 +153,15 @@ PLUGIN_MIPSTERQS
 PLUGIN_MIPSTER_WEB_QS_MOODPLAY
 	EN	Play Mood Batch
 PLUGIN_MIPSTER_WEB_QS_MOODNOTE
-	EN	Mood batches are based on moods saved in MusicIP which have no relation to current track. At the end of a batch, the player will switch to Chain mode, if switched on.
+	EN	Mood batches are based on moods saved in MusicIP which have no relation to the current track. At the end of a batch, the player will switch back to Chain or Relay, if on.
 PLUGIN_MIPSTER_WEB_QS_NOTHINGPLAYING
 	EN	Empty queue
 PLUGIN_MIPSTER_WEB_QS_REPLACEQUEUE
 	EN	Start New Chain
 PLUGIN_MIPSTER_WEB_DSTMCLASH
-	EN	While the Chain is on, Don't Stop The Music leaves this player alone.
+	EN	While Chain or Relay is on, Don't Stop The Music leaves this player alone.
 PLUGIN_MIPSTER_WEB_QS_STATUS
-	EN	Chain (automatic queuing)
+	EN	Automatic queuing
 PLUGIN_MIPSTER_WEB_QS_APPLY
 	EN	Apply
 PLUGIN_MIPSTER_PLAYING
@@ -171,11 +175,11 @@ PLUGIN_MIPSTER_WEB_TIMEOUTDESC
 PLUGIN_MIPSTER_EXPORT_TIME
 	EN	Optional Daily Export Time
 PLUGIN_MIPSTER_EXPORT_TIMEDESC
-	EN	Set HH:MM for a scheduled daily export. Empty means no scheduled daily export. The export happens when Lyrion is idle, not exactly on set time. Also skipped if another export already completed that day
+	EN	Set HH:MM for a scheduled daily export. Empty means no scheduled daily export. The export happens when Lyrion is idle, not exactly on set time. Also skipped if another export already completed that day.
 PLUGIN_MIPSTER_EXPORT_POSTSCAN
 	EN	Post-scan automatic export
 PLUGIN_MIPSTER_EXPORT_POSTSCANDESC
-	EN	Automatic exports can follow every library scan. This is independent of any scheduled export above. If you use daily scans, use this. If not, schedule the optional export above.  A successful post-scan export will suppress scheduled daily exports rest of the day
+	EN	Automatic exports can follow every library scan. This is independent of any scheduled export above. If you use daily scans, use this. If not, schedule the optional export above. A successful post-scan export will suppress scheduled daily exports for the rest of the day.
 PLUGIN_MIPSTER_SUBPAGE
 	EN	Settings Section
 PLUGIN_MIPSTER_SUBPAGEDESC
@@ -183,7 +187,15 @@ PLUGIN_MIPSTER_SUBPAGEDESC
 PLUGIN_MIPSTER_EXPORT_BANDS_RESTORE
 	EN	Restore Defaults
 PLUGIN_MIPSTER_EXPORT_BANDS_REFUSED
-	EN	Rejected non-ascending settings.  Nothing changed
+	EN	Rejected non-ascending settings. Nothing changed.
+PLUGIN_MIPSTER_BASELINE
+	EN	Set Baseline Lyrion Rating on Unrated Tracks
+PLUGIN_MIPSTER_BASELINEDESC
+	EN	Option to set a baseline rating before applying automatic ratings with APC/RL Plugins. The rating is written at beginning of play. APC automatic baseline rating will ignore the newly rated track.
+PLUGIN_MIPSTER_BASELINE_EMPTY
+	EN	Leave empty to disable
+PLUGIN_MIPSTER_BASELINE_REFUSED
+	EN	Baseline rating must be empty or a whole number from 1 to 100. Nothing changed.
 PLUGIN_MIPSTER_EXPORT_UNRATED
 	EN	Unrated Tracks Export As
 PLUGIN_MIPSTER_EXPORT_UNRATEDDESC
@@ -191,7 +203,7 @@ PLUGIN_MIPSTER_EXPORT_UNRATEDDESC
 PLUGIN_MIPSTER_EXPORT_BAND1
 	EN	MIP 1 Starts at LMS Rating
 PLUGIN_MIPSTER_EXPORT_BAND1DESC
-	EN	Lyrion rating threshold for sending MusicIP  track rating of 1 star. Tracks below this become Unrated in MusicIP.
+	EN	Lyrion rating threshold for sending MusicIP track rating of 1 star. Tracks below this become Unrated in MusicIP.
 PLUGIN_MIPSTER_EXPORT_BAND2
 	EN	MIP 2 Starts at
 PLUGIN_MIPSTER_EXPORT_BAND3
@@ -201,7 +213,7 @@ PLUGIN_MIPSTER_EXPORT_BAND4
 PLUGIN_MIPSTER_EXPORT_BAND5
 	EN	MIP 5 Starts at
 PLUGIN_MIPSTER_EXPORT_BANDDESC
-	EN	Set sequentially higher thresholds for each MusicIP star rating. A non-ascending set of settings will be rejected
+	EN	Set sequentially higher thresholds for each MusicIP star rating. A non-ascending set of settings will be rejected.
 PLUGIN_MIPSTER_EXPORT_NOW
 	EN	Manual Export
 PLUGIN_MIPSTER_EXPORT_NOWDESC
@@ -243,15 +255,17 @@ PLUGIN_MIPSTER_MAIN_MUSICPATHDESC
 PLUGIN_MIPSTER_EXPORT_SECTION
 	EN	Exports to MusicIP
 PLUGIN_MIPSTER_TAGS
-	EN	MIP Custom Tags
+	EN	Send Lyrion tags to MIP Custom Tags
 PLUGIN_MIPSTER_TAGSDESC
-	EN	Every export (nightly, after a scan, Export Now) writes each field chosen here into the MusicIP cache as a custom tag named mip plus the field (mipgenre, mipartist ...), every value as one word, so a recipe matches whole values: copy the line shown on the row into a recipe. Cache only: files and their tags are not touched. Not shown as columns in the MusicIP window. Readable over the API (getSongField) and usable in recipes and in Power Search on the Mixer. A MusicIP cache rebuild loses them; the next export writes them back. Each field adds about 2 minutes to an export. Removing a row empties that tag on every track at the next export, which then stops writing it.
+	EN	MIPster will export multi-value Lyrion tags added here to a custom field in MIP cache, named with prefix e.g. mipgenre. It's a pathway to adding any custom tag to MIP. It converts each value to a single CamelCase word, which allows recipes and Power Searches to match whole values instead of their parts (e.g. PopSoul, PowerPop, TraditionalPop). Removing a row removes the custom field from MIP cache at next export.
+PLUGIN_MIPSTER_TAGS_GONE
+	EN	%s (source gone)
+PLUGIN_MIPSTER_TAGS_EXAMPLE
+	EN	Example for a recipe, tracks sharing a genre with the seed:
 PLUGIN_MIPSTER_TAGS_ADD
 	EN	Add line
 PLUGIN_MIPSTER_TAGS_REMOVE_ROW
 	EN	Remove
-PLUGIN_MIPSTER_TAGS_F_LYRICIST
-	EN	Lyricist
 PLUGIN_MIPSTER_BLOCK_SECTION
 	EN	Block Following Tracks
 PLUGIN_MIPSTER_BLOCK_SINCEEXPORT
@@ -267,15 +281,13 @@ PLUGIN_MIPSTER_SLEEP_SECTION
 PLUGIN_MIPSTER_SLEEP_SECTIONSUB
 	EN	Per player On/Off in MIP Controls
 PLUGIN_MIPSTER_WEB_MAIN_FOOTER
-	EN	MIP mix parameters are set per player on MIP Controls page on homepage (Classic) or under Extras (Material). Also enjoy MIP Live View added to same pages while listening.
+	EN	Set per player mix parameters in Home>Extras>MIP Controls. Home>Extras>MIP Live View allows replacement of the next track pick from the last MIP response.
 PLUGIN_MIPSTER_EXPORT_CAUTION
 	EN	Caution: MusicIP does not read ratings from tags. MIPster exports rounded off Lyrion ratings which are on a scale of 0-100 (1 star=20) to MusicIP which is on a scale of 1-5. Option to change that scaling on this page is for niche use only. Restoring defaults and re-exporting should restore normal matching.
 PLUGIN_MIPSTER_EXPORT_RESTORE
 	EN	Restore Defaults
 PLUGIN_MIPSTER_EXPORT_RESTOREDESC
-	EN	Puts the six rows above back to the scale MIPster ships with - unrated 0, then 10, 30, 50, 70 and 90. Nothing else on this page is saved by this button. Re-export afterwards to write the restored scale into MusicIP.
-PLUGIN_MIPSTER_EXPORT_BANDSRESTORED
-	EN	Rating bands restored to the default scale
+	EN	Fills the six rows above with the scale MIPster ships with - unrated 0, then 10, 30, 50, 70 and 90. Nothing is saved until you press Apply. Re-export afterwards to write the restored scale into MusicIP.
 PLUGIN_MIPSTER_TB_PREV
 	EN	Previous
 PLUGIN_MIPSTER_TB_PLAY
@@ -287,13 +299,13 @@ PLUGIN_MIPSTER_WEB_QS_MIXSETTINGS
 PLUGIN_MIPSTER_WEB_QS_COPYALL
 	EN	Copy to Selected Players
 PLUGIN_MIPSTER_WEB_QS_COPYALLNOTE
-	EN	Copies Filter, Recipe, Size, Style, Variety, Reject Size and Chain on/off to the players ticked above. A saved Power Search travels with the Filter if that is what is selected. Not Mood, not Auto Sleep. The other players use them from their next track.
+	EN	Copies MIPster settings from the current player to the selected players.
 PLUGIN_MIPSTER_WEB_QS_COPIED
 	EN	Mix settings copied to %s other player(s).
 PLUGIN_MIPSTER_WEB_QS_COPIEDNONE
 	EN	No players ticked.
 PLUGIN_MIPSTER_WEB_QS_SLEEPNOTE
-	EN	The hours, the length and the volume drop are on the Main settings page and apply to every player.
+	EN	Set parameters for Auto Sleep in the plugin settings.
 PLUGIN_MIPSTER_PS_TITLE
 	EN	MIP Power Search
 PLUGIN_MIPSTER_PS_BUTTON
@@ -305,7 +317,7 @@ PLUGIN_MIPSTER_PS_NOHOST
 PLUGIN_MIPSTER_PS_HEADLESS
 	EN	Power search failed. Requires desktop style host
 PLUGIN_MIPSTER_PS_HELP
-	EN	Text fields are case insensitive and match part of a word, so beat will find the Beatles and any artist with the word Beats. MIP replaces empty genre fields with "Miscellaneous" and empty Artist fields with "Various Artists". If these are in your actual tags, they will count towards a "missing" field. Use a separate parameter set connected by an "and" when just an All or Any in one set is insufficient to capture your exact need.
+	EN	Text fields are case insensitive and match part of a word, so beat will find the Beatles and any artist with the word Beats. MIP replaces empty genre fields with "Miscellaneous" and empty Artist fields with "Various Artists". If these are in your actual tags, they will count towards a "missing" field. Use a separate parameter set connected by an "and" when just an All or Any in one set is insufficient to capture your exact need. The mip fields are the Lyrion tags sent to MusicIP on the Advanced page; each value is one word. "is" matches a whole value (Funk, not JazzFunk), "contains" also matches part of one. Spaces, dots and capitals are ignored, so R.D. Burman and rdburman are the same.
 PLUGIN_MIPSTER_PS_MATCH
 	EN	Match
 PLUGIN_MIPSTER_PS_MATCHAND
@@ -343,7 +355,13 @@ PLUGIN_MIPSTER_PS_BADCHAR
 PLUGIN_MIPSTER_PS_OP_CONTAINS
 	EN	contains
 PLUGIN_MIPSTER_PS_OP_OMITS
-	EN	omits
+	EN	does not contain
+PLUGIN_MIPSTER_PS_OP_IS
+	EN	is
+PLUGIN_MIPSTER_PS_OP_ISNOT
+	EN	is not
+PLUGIN_MIPSTER_PS_TAGWAIT
+	EN	Not saved: %s is not ready. It needs a row on the Advanced page and a finished export.
 PLUGIN_MIPSTER_PS_OP_MISSING
 	EN	missing
 PLUGIN_MIPSTER_PS_OP_RANGE
@@ -375,11 +393,55 @@ PLUGIN_MIPSTER_PS_F_RATING
 PLUGIN_MIPSTER_PS_F_YEAR
 	EN	Year YYYY
 PLUGIN_MIPSTER_PS_BUTTONHELP
-	EN	Build and save search on next page. It will add itself as a choice in Filter Menu above. A new save overwrites previous. Frequently needed filters should be saved in the host
+	EN	Build and save search on next page. It will add itself as a choice in Filter Menu above. A new save overwrites previous. Frequently needed filters should be saved as named filters in MusicIP.
 PLUGIN_MIPSTER_WEB_QS_CHANGENEXT
-	EN	Change Next
+	EN	Refresh Pick
 
 PLUGIN_MIPSTER_WEB_QS_CHANGENEXTHELP
-	EN	The next track changes by itself when you change Filter or Recipe. Use this when you have changed something else, or just want a different one.
+	EN	Asks MusicIP again for the next pick, so a change to the library, the recipe or the mix settings is used. The next track changes by itself when you change Filter, Recipe or Reject Size. Does nothing when more than one track is queued ahead (a batch, or a Relay packet still playing).
 PLUGIN_MIPSTER_PS_REMOVE
 	EN	Remove
+PLUGIN_MIPSTER_MODE_OFF
+	EN	Off
+PLUGIN_MIPSTER_MODE_CHAIN
+	EN	Chain
+PLUGIN_MIPSTER_MODE_RELAY
+	EN	Relay
+PLUGIN_MIPSTER_RELAY_TITLE
+	EN	MIP Relay
+PLUGIN_MIPSTER_RELAY_BUTTON
+	EN	MIP Relay
+PLUGIN_MIPSTER_RELAY_BUTTONHELP
+	EN	Set the lines Relay turns through, and how many tracks each packet holds, on the next page. Choose Relay at the top of this page to use them.
+PLUGIN_MIPSTER_RELAY_HELP
+	EN	Relay queues a packet of tracks that all share one value with the seed - one of its genres, its composer, its decade and so on - then turns to the next line for the next packet, seeded from the last track of the packet. A one-word value is matched whole; any other value with contains. If one of the fields fails to deliver a packet, it is owed and retried after playing a packet based on the next. A dead end is resolved with one ordinary Chain pick from the seed to resume the array. The MIP Filter is inoperative during Relay play except for those Chain picks and for starts.
+PLUGIN_MIPSTER_RELAY_ADDROW
+	EN	Add line
+PLUGIN_MIPSTER_RELAY_LENGTH
+	EN	Tracks per packet
+PLUGIN_MIPSTER_RELAY_SAVE
+	EN	Save
+PLUGIN_MIPSTER_RELAY_SAVED
+	EN	Saved. Relay starts again at line 1.
+PLUGIN_MIPSTER_RELAY_NOROWS
+	EN	Saved with no lines - Relay makes ordinary Chain picks until a line is added.
+PLUGIN_MIPSTER_RELAY_F_DECADE
+	EN	Decade (year +-5)
+PLUGIN_MIPSTER_RELAY_F_LYRICIST
+	EN	Lyricist
+PLUGIN_MIPSTER_RELAY_UNAVAIL
+	EN	%s (not available)
+PLUGIN_MIPSTER_RELAY_START
+	EN	Start New Relay
+PLUGIN_MIPSTER_RELAY_FILTERNOTE
+	EN	Inoperative during relay mode except for starting a new relay.
+PLUGIN_MIPSTER_RELAY_STATUS_HOLD
+	EN	Relay: %s, packet of %s
+PLUGIN_MIPSTER_RELAY_STATUS_WAIT
+	EN	Relay: the first packet comes when the queue runs down
+PLUGIN_MIPSTER_RELAY_STATUS_NOROWS
+	EN	Relay: no lines set on the MIP Relay page - Chain picks meanwhile
+PLUGIN_MIPSTER_RELAY_STATUS_HEADLESS
+	EN	Relay: this MusicIP host cannot do it - Chain picks meanwhile
+PLUGIN_MIPSTER_RELAY_STATUS_FALLBACK
+	EN	Relay: no line gave %s tracks from this seed - one Chain pick

@@ -79,8 +79,11 @@ sub getFilterList {
 	# player be left on (Power Search) while scIsNone fell back to no filter, so the dropdown said
 	# one thing and the mix was library-wide. The answer is kept for a minute, so this costs nothing
 	# after the first draw, and it is asked only for a player that actually has a saved search.
-	if ($client && Plugins::MIPster::PowerSearch::savedSearch($client)
-		&& Plugins::MIPster::PowerSearch::hostCapability() eq 'ok') {
+	#
+	# AND ONLY WHEN EVERY CUSTOM TAG IT USES IS READY (1.4.1). activeExpression is the one test of all
+	# three - saved search, capable host, ready tags - and scIsNone uses the same one, so the dropdown
+	# and the mix cannot disagree: with a tag not ready, both say (None).
+	if ($client && defined Plugins::MIPster::PowerSearch::activeExpression($client)) {
 		$list->{ Plugins::MIPster::PowerSearch::psKey() }
 			= Plugins::MIPster::PowerSearch::psLabel();
 	}

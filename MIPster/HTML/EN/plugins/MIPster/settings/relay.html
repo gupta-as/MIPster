@@ -1,0 +1,171 @@
+[% pagetitle = 'PLUGIN_MIPSTER_RELAY_TITLE' | string; pageicon = 'PLUGIN_MIPSTERQS' %]
+[%- pwd_list = BLOCK -%]/
+	<a href="[% webroot %]plugins/MIPster/settings/quicksettings.html?player=[% player | uri %]">
+		[% "PLUGIN_MIPSTERQS" | string %]
+	</a>
+	/
+	<a href="[% webroot %][% path %]?player=[% player | uri %]">
+		[% "PLUGIN_MIPSTER_RELAY_TITLE" | string %]
+	</a>
+[% END -%]
+[%- pageHeaderInfo = BLOCK %]
+
+[% END -%]
+[% PROCESS pageheader.html %]
+
+[%# MIP RELAY (1.4.2) - per player, like Power Search. The lines Relay rotates through, in order, and the %]
+[%# packet length. Rows are drawn by the script below, saved ones included (the Power Search rule: one   %]
+[%# copy of a row's markup). The page posts relayrows=a,b,c and relaylength=N; Plugin.pm handleWebRelay %]
+[%# keeps only lines it offers. On a host that cannot take an inline filter the form is not drawn.       %]
+
+<div style="padding:15px;">
+
+[% IF pscap != 'ok' %]
+
+	<div style="padding:8px 10px; border-left:3px solid #f04747; background:rgba(240,71,71,0.12); color:#f04747; font-weight:bold;">
+		[% IF pscap == 'headless' %][% "PLUGIN_MIPSTER_PS_HEADLESS" | string %][% ELSE %][% "PLUGIN_MIPSTER_PS_NOHOST" | string %][% END %]
+	</div>
+
+[% ELSE %]
+
+	<div style="display:flex; align-items:baseline; gap:8px; padding:0 0 4px 0;">
+		<div style="font-weight:bold; font-size:1.05em;">[% "PLUGIN_MIPSTER_RELAY_TITLE" | string %]</div>
+		<span class="mipm-info"><a href="javascript:void(0)" class="mipm-mark" onclick="mipmInfo(this)" title="Help" aria-label="Help">&#9432;</a><div class="mipm-pop">[% "PLUGIN_MIPSTER_RELAY_HELP" | string %]</div></span>
+		<div style="opacity:0.6; font-size:0.85em;">[% playername %]</div>
+	</div>
+
+	[% IF relaymsg %]
+	<div style="margin:10px 0 14px 0; padding:7px 10px; font-weight:bold; border-left:3px solid [% IF relaygood %]#3fb950; background:rgba(63,185,80,0.12); color:#9fd88a[% ELSE %]#f04747; background:rgba(240,71,71,0.12); color:#f04747[% END %];">[% relaymsg %]</div>
+	[% END %]
+
+	<form method="get" action="[% webroot %][% path %]" onsubmit="return rlSerialise()">
+		<input type="hidden" name="player" value="[% player %]">
+		<input type="hidden" name="relaysave" value="1">
+		<input type="hidden" name="relayrows" id="rl-data" value="">
+
+		<div id="rl-rows" style="padding-top:8px;"></div>
+		<a href="javascript:void(0)" id="rl-add" class="rl-addrow" onclick="rlAdd()">+ [% "PLUGIN_MIPSTER_RELAY_ADDROW" | string %]</a>
+
+		<div style="margin-top:16px; display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
+			<label class="stdlabel" for="rl-length" style="margin:0;">[% "PLUGIN_MIPSTER_RELAY_LENGTH" | string %]</label>
+			<select class="stdedit" name="relaylength" id="rl-length" style="width:auto;">
+			[% FOREACH n IN [3, 4, 5, 6, 7, 8, 9, 10] %]
+				<option [% IF relaylength == n %]selected [% END %]value="[% n %]">[% n %]</option>
+			[% END %]
+			</select>
+		</div>
+
+		<div style="margin-top:16px; padding-top:12px; border-top:1px solid rgba(128,128,128,0.3);">
+			<button type="submit" style="padding:7px 16px; cursor:pointer; font-weight:bold;">[% "PLUGIN_MIPSTER_RELAY_SAVE" | string %]</button>
+		</div>
+	</form>
+
+[% END %]
+
+	<div style="margin-top:18px; padding-top:12px; border-top:1px solid rgba(128,128,128,0.3);">
+		<button type="button" onclick="window.location.href='[% webroot %]plugins/MIPster/settings/quicksettings.html?player=[% player | uri %]'" style="padding:7px 16px; cursor:pointer;">&#8592; [% "PLUGIN_MIPSTERQS" | string %]</button>
+	</div>
+
+	<style>
+	.mipm-info { position:relative; display:inline-block; }
+	.mipm-mark { cursor:pointer; opacity:0.7; font-size:1.15em; line-height:1; text-decoration:none; }
+	.mipm-mark:hover { opacity:1; }
+	.mipm-pop {
+		display:none; position:absolute; z-index:1000; top:100%; left:0; margin-top:6px;
+		width:320px; max-width:78vw; background:#2b2b2b; color:#fff; text-align:left;
+		border-radius:8px; padding:14px; box-shadow:0 4px 16px rgba(0,0,0,0.5);
+		font-size:0.85em; line-height:1.45; font-weight:normal;
+	}
+	.rl-row { display:grid; grid-template-columns:2em 14em 1.4em; column-gap:10px; align-items:center; margin-bottom:6px; }
+	.rl-row select { width:100%; box-sizing:border-box; min-width:0; }
+	/* MATERIAL'S OWN DROPDOWN (1.4.4). Material swaps every dropdown on the page at load for its own box
+   (.custom-select-container), at least 80-250px wide whatever the column says, arrow at that box's right
+   edge - so the box ran into the next column and its arrow sat on the next word. Measured in Material's
+   standardheader.html / classic-skin css and in Chromium with them: 21-29px over. This makes the box fit
+   the column; Material's own 32px right padding keeps the text clear of the arrow. Rows added by a click
+   keep the plain dropdown, which already fits. */
+	.rl-row .custom-select-container { min-width:0; width:100%; }
+	.rl-row .custom-select-opener { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	.rl-num { opacity:0.6; text-align:right; }
+	.rl-del { width:18px; height:18px; border:none; border-radius:50%; background:#a4241c; color:#fff; line-height:0;
+		  cursor:pointer; padding:0; display:inline-flex; align-items:center; justify-content:center; }
+	.rl-addrow { font-size:1.1em; display:inline-block; padding:3px 0; }
+	</style>
+
+	<script type="text/javascript">
+	/* The info popover, duplicated from powersearch.html and quicksettings.html on purpose (a failed
+	   include would take every page down at once). Change one, change all three. */
+	function mipmInfo(el) {
+		var pop = el.nextElementSibling;
+		var wasOpen = (pop.style.display === 'block');
+		document.querySelectorAll('.mipm-pop').forEach(function(p) { p.style.display = 'none'; });
+		if (wasOpen) { return; }
+		pop.style.left = '0';
+		pop.style.right = 'auto';
+		pop.style.display = 'block';
+		var box = pop.getBoundingClientRect();
+		var vw = document.documentElement.clientWidth;
+		var shift = 0;
+		if (box.right > vw - 8) { shift = (vw - 8) - box.right; }
+		if (box.left + shift < 8) { shift = 8 - box.left; }
+		if (shift) { pop.style.left = Math.round(shift) + 'px'; }
+	}
+	document.addEventListener('click', function(e) {
+		if (e.target.closest && e.target.closest('.mipm-info')) { return; }
+		document.querySelectorAll('.mipm-pop').forEach(function(p) { p.style.display = 'none'; });
+	});
+
+	var RLFIELDS = [
+[% FOREACH f IN relayfields %]		{ id:"[% f.id | html %]", label:"[% f.label | html %]" }[% UNLESS loop.last %],[% END %]
+[% END %]	];
+	var RLROWS = [[% FOREACH r IN relayrowlist %]"[% r | html %]"[% UNLESS loop.last %],[% END %][% END %]];
+	var RLREMOVE = "[% "PLUGIN_MIPSTER_PS_REMOVE" | string | html %]";
+
+	function rlEl(tag, cls) { var e = document.createElement(tag); if (cls) e.className = cls; return e; }
+	function rlRows() { return document.getElementById('rl-rows').getElementsByClassName('rl-row'); }
+
+	/* Lines are numbered in the order Relay uses them. A field may appear on more than one line. */
+	function rlNumber() {
+		var r = rlRows();
+		for (var i = 0; i < r.length; i++) { r[i].getElementsByClassName('rl-num')[0].textContent = (i + 1) + '.'; }
+	}
+
+	function rlDraw(fieldId) {
+		var row = rlEl('div', 'rl-row');
+		var num = rlEl('span', 'rl-num');
+		var s = rlEl('select', 'stdedit');
+		for (var i = 0; i < RLFIELDS.length; i++) {
+			var o = document.createElement('option');
+			o.value = RLFIELDS[i].id; o.text = RLFIELDS[i].label;
+			s.appendChild(o);
+		}
+		s.value = fieldId;
+		var del = rlEl('button', 'rl-del');
+		del.type = 'button'; del.title = RLREMOVE; del.setAttribute('aria-label', RLREMOVE);
+		del.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
+			+ '<path d="M18.3 5.71L12 12.01l-6.3-6.3-1.4 1.4 6.3 6.3-6.3 6.3 1.4 1.4 6.3-6.3 6.3 6.3 1.4-1.4-6.3-6.3 6.3-6.3z"/></svg>';
+		del.onclick = function () { row.parentNode.removeChild(row); rlNumber(); };
+		row.appendChild(num); row.appendChild(s); row.appendChild(del);
+		document.getElementById('rl-rows').appendChild(row);
+		rlNumber();
+	}
+
+	function rlAdd() { if (RLFIELDS.length) { rlDraw(RLFIELDS[0].id); } }
+
+	function rlSerialise() {
+		var r = rlRows(), ids = [];
+		for (var i = 0; i < r.length; i++) { ids.push(r[i].getElementsByTagName('select')[0].value); }
+		document.getElementById('rl-data').value = ids.join(',');
+		return true;
+	}
+
+	(function() {
+		if (!document.getElementById('rl-rows')) { return; }
+		for (var i = 0; i < RLROWS.length; i++) { rlDraw(RLROWS[i]); }
+		if (!RLROWS.length) { rlAdd(); }
+	})();
+	</script>
+
+</div>
+
+[% PROCESS pagefooter.html %]

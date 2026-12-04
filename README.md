@@ -1,93 +1,86 @@
 # MIPster
 
-A Lyrion Music Server plugin for MusicIP. It sends Lyrion's play history and ratings (and those of the
-Alternative Play Count plugin, if installed) to MusicIP, and plays MusicIP's mixes in Lyrion as endless
-chains or one-off batches, shaped by MusicIP filters, recipes, moods and Power Search.
+> Guides on tagging, library upkeep and designing filters, recipes and moods: the
+> [MIPster Wiki](https://github.com/gupta-as/MIPster/wiki).
 
-Available features depend on the version and type of MusicIP server you run — see
-[Which MusicIP](#which-musicip).
+A Lyrion Music Server plugin for MusicIP. It exports Lyrion's play history and ratings (and Alternative Play
+Count's, if installed) to MusicIP, and keeps Lyrion players queued from MusicIP mixes shaped by filters, recipes,
+moods and Power Search.
 
 ## Install
 
-1. In Lyrion: **Settings > Plugins**, scroll to **Additional repositories**, and paste:
+1. Lyrion **Settings > Plugins > Additional repositories**: add
+   `https://raw.githubusercontent.com/gupta-as/MIPster/main/repo.xml`, Apply, tick **MIPster**, Apply, restart.
+2. MIPster settings (Basic): MusicIP host and port (default `localhost:10002`). If Lyrion and MusicIP see the
+   music under different paths, set both (e.g. `/music` and `Z:\music`).
 
-       https://raw.githubusercontent.com/gupta-as/MIPster/main/repo.xml
+## MusicIP server
 
-2. Click Apply. **MIPster** appears in a group of its own. Tick it, click Apply, and restart Lyrion.
-3. Open MIPster's settings (the Basic page) and set the MusicIP host and port (default `localhost:10002`), and, if Lyrion and
-   MusicIP see your music under different paths, the two path settings (for example `/music` in Lyrion and
-   `Z:\music` in MusicIP).
+Tested on MusicIP 1.9 (1.96b); 1.8 offers the same API.
 
-## Which MusicIP
-
-MIPster works with MusicIP 1.8 and 1.9, headless or Mixer. It has been tested on 1.9 (1.96b); by MusicIP's
-own documentation, everything it asks of MusicIP is also in 1.8.
-
-| | MusicIP server (headless) | MusicIP Mixer (windowed) |
+| | Headless server | Mixer (windowed, registered) |
 |---|---|---|
-| Chains, batches, filters, recipes, moods | yes | yes |
-| Statistics export | yes | yes |
-| Power Search | no — hidden automatically | yes, with a registered Mixer (1.9; untested on 1.8) |
-| Largest mix | 75 tracks (1.9) | no limit |
+| Chain, batches, filters, recipes, moods, export | yes | yes |
+| Power Search, Relay, clearing custom tags | no (hidden) | yes |
+| Largest mix | 75 tracks | no limit |
 
-MIPster asks MusicIP whether it can take a Power Search before offering one, so where it can't, the option
-simply doesn't appear.
+MIPster asks the host what it can do and hides what it can't. On 1.8, FLAC keeps only the first value of a
+repeated tag. Docker images: [`saysaar/musicip-1.9-headless`](https://hub.docker.com/r/saysaar/musicip-1.9-headless),
+[`saysaar/musicip-1.9-gui`](https://hub.docker.com/r/saysaar/musicip-1.9-gui).
 
-On 1.8, FLAC files keep only the first value of a repeated tag (a second genre, say), so filters and Power
-Search on those fields see less. 1.9 keeps every value.
+Works in Classic, Material and Lyrplay. iPeng and hardware players get the player menu; Power Search is built
+in the web pages only.
 
-Ready-made Docker images: [`saysaar/musicip-1.9-headless`](https://hub.docker.com/r/saysaar/musicip-1.9-headless) (headless) and [`saysaar/musicip-1.9-gui`](https://hub.docker.com/r/saysaar/musicip-1.9-gui) (Mixer).
+## Queuing
 
-## Lyrion and apps
+**Automatic queuing** per player: Off, Chain or Relay. Both add tracks when the player reaches the last one queued;
+Lyrion's Don't Stop The Music leaves the player alone while either is on.
 
-The plugin has only been tested with recent Lyrion versions but is likely to work with older versions. All functionality is available in the Classic and Material interfaces and in Lyrplay. iPeng allows full control but lacks the ability to perform a new Power Search within the app.
+* **Chain** — each track comes from a MusicIP mix seeded from the one before, using the player's Filter, Recipe,
+  Size, Style, Variety and Reject Size. Style and Variety are sent only without a recipe (MusicIP ignores them
+  with one).
+* **Relay** — a packet of 3–10 tracks sharing one value with the seed (a genre, composer, artist, decade…), then
+  the next line on the player's MIP Relay page. A line that fails is owed and tried first next time; a dead end
+  gets one Chain pick. Repeat a line to weight it. Mixer only.
+* **Trimming** — every mix is checked against Lyrion: tracks queued, played since the last export, played
+  recently, played often or rated low are dropped (each a setting). Chain queues the first survivor, Relay the
+  first N, in MusicIP's order.
+* **Failures** — if MusicIP returns nothing, is busy or unreachable, the playing track is queued again as an
+  audible warning and Live View says why. A refused seed is retried once without it (a random pick from the
+  Filter).
+* **Batches** — one-off lists from a song or album (context menus) or a MusicIP mood.
 
-## What it does
+## Pages
 
-**Chains.** Switch the chain on for a player and MIPster keeps one track queued ahead. Each new track comes
-from a MusicIP mix seeded from the track before, after MIPster trims the mix against Lyrion's statistics:
-tracks already queued are always skipped, and tracks played recently, played often, rated low, or played
-since the last export can be skipped too (each is a setting). A player with the chain on is left alone by Lyrion's "Don't Stop The Music".
+* **MIP Controls** (Extras, per player) — queuing mode, Filter, Recipe, Start New Chain/Relay, Refresh Pick,
+  Mood, Auto Sleep, Mix Settings, Copy to Selected Players.
+* **MIP Live View** — current and next track, and every track MusicIP last offered with MIPster's verdict;
+  Use as Next Track replaces the queued pick.
+* **MIP Power Search** — builds an inline filter (fields, include/exclude, all/any). MusicIP is asked how many
+  tracks it leaves before it is saved; it then appears as **(Power Search)** in the Filter list.
+* **MIP Relay** — the Relay lines and packet length.
 
-**Why a song repeats.** If MusicIP cannot supply the next track, MIPster queues the playing track again as a
-warning, and Live View says why: *MIP returned nothing* (the Filter or Recipe finds no tracks), *MIP busy* or
-*Can't reach MIP*. A song repeating while Lyrion's own repeat is off is this warning. Each repeat is a new
-attempt, so the chain carries on by itself once MusicIP answers. If MusicIP only refuses the seed (a track it
-does not know yet, such as one added since its last scan), MIPster plays a random pick from the Filter instead.
+## Export
 
-**Batches.** A one-off list of MusicIP tracks added to the queue: from a song or an album (song and album
-menus), or from a mood.
+Play counts, last-played dates and ratings, after each Lyrion scan, at a set time or on demand; the cache is
+saved at the end and the Basic page shows the outcome. Lyrion's 0–100 ratings map to MusicIP's 1–5 stars
+through five bands (Advanced).
 
-**MIP Controls** are in Extras, one page per player.  The same controls (except for Power Search) are also available in iPeng settings and player menu on hardware players. Chains and mood batches are played and controlled from here. Song or Album based batches are started from the song/album context menu. Under Mix Settings, Style and Variety show only when Recipe is "(None)" — MusicIP ignores Style and Variety when a recipe is used.
+**Custom tags** (Advanced) — Lyrion's genres, contributor roles and CustomTagImporter tags are written to
+MusicIP's cache as `mip` + tag (`mipgenre`, `mipmood`), each value one CamelCase word, so recipes and Power
+Search match whole values: `overlap(seed field "mipgenre", field "mipgenre") > 0` keeps Country Pop
+(`CountryPop`) apart from Pop. Removing a row clears the tag at the next export. Cache only; files untouched.
 
-**MIP Live View** — the playing track and the next one, with their Lyrion statistics.
+**Baseline rating** (Advanced, optional) — unrated library tracks get a set rating when they start playing,
+before APC adjusts it. Needs Ratings Light.
 
-**MIP Power Search** — build a filter from boxes (genre, artist, composer, album, file path and more,
-include or exclude, match all or any) without writing a filter in MusicIP. Before saving, MIPster asks
-MusicIP how many tracks the search leaves, so a typo or a too-narrow search is caught. It then appears as
-**(Power Search)** in the player's Filter list. Needs the MusicIP Mixer.
+## Other
 
-**Statistics export** — play counts, last-played dates and ratings go to MusicIP after each Lyrion library
-scan, at a set time each day, or on demand, and MusicIP's cache is saved at the end. Lyrion's 0–100 ratings
-become MusicIP's 1–5 stars through five bands you set (Advanced settings). The Basic settings page shows how
-the last export ended and when.
-
-**MIP custom tags** — each export can also write genre, artist, composer, orchestra or lyricist into MusicIP's
-cache as custom tags (`mipgenre`, …), one word per value, so a recipe line such as
-`overlap(seed field "mipgenre", field "mipgenre") > 0` matches whole values instead of shared words. Country Pop,
-Soul-Jazz and Jazz Rock become `CountryPop`, `SoulJazz` and `JazzRock`, so a Country Pop track no longer
-overlaps with Pop or Country, nor Soul-Jazz with Soul or Jazz Rock. Chosen on the
-Advanced settings page; removing a row clears that tag at the next export. Cache only — files are not touched.
-Clearing needs the MusicIP Mixer.
-
-**Auto Sleep** — between set hours, lowers the volume a step at each track change and sets Lyrion's sleep
-timer for a set number of minutes; on or off per player.
-
-**Alarms** — MIPster can be chosen as an alarm's source; it starts from what is queued, or from a random
-track.
+* **Auto Sleep** — between set hours, lowers the volume a step per track and sets Lyrion's sleep timer; per
+  player.
+* **Alarms** — MIPster can be an alarm source; it starts from the queue, or a random track.
 
 ## Credits and licence
 
-MIPster descends from **SugarCube** by Charles Parker (Spicefly), continued by **AF-1**.
-Thanks to **HB64** for ideas and fixes. Released under the GNU General Public License v3 — see
-[LICENSE](LICENSE).
+Descends from **SugarCube** by Charles Parker (Spicefly), continued by **AF-1**. Thanks to **HB64**. GNU GPL v3,
+see [LICENSE](LICENSE).

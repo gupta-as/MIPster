@@ -1,27 +1,39 @@
+[%# Tells Lyrion this page belongs to MIPster's settings entry, so Classic shows its plugin list in the %]
+[%# upper left, as on Basic. Alternative Play Count does the same on its extra pages.                  %]
+[% page = "PLUGIN_MIPSTER" %]
 [% PROCESS settings/header.html %]
 
 [% PROCESS plugins/MIPster/settings/subpage_chooser.html %]
 
 [%# THE ADVANCED PAGE. What the user almost never changes. One Save; a refused band set refuses the   %]
 [%# whole page (SettingsExports.pm). Order as specified 2026-11-14: bands and Restore Defaults, SQLite %]
-[%# Timeout, Pause before Next Fetch, MIP Custom Tags.                                                 %]
+[%# Timeout, Pause before Next Fetch, MIP Custom Tags. 1.4.0 put Baseline Rating before SQLite Timeout. %]
 
 <style>
 .scstatus{color:red !important;font-size:120%;font-weight:bold;margin:0 0 12px 0}.scsuccess{color:green !important}.scexportbtn{margin-top:-1px;padding:3px}
-.sctag-row{display:grid;grid-template-columns:11em 7em minmax(0,1fr) 1.4em;column-gap:14px;align-items:center;margin-bottom:6px}
+.sctag-row{display:grid;grid-template-columns:11em 10em 1.4em;column-gap:14px;align-items:center;margin-bottom:6px}
 .sctag-row select,.sctag-row input{width:100%;box-sizing:border-box;min-width:0}
+/* MATERIAL'S OWN DROPDOWN (1.4.4). Material swaps every dropdown on the page at load for its own box
+   (.custom-select-container), at least 80-250px wide whatever the column says, arrow at that box's right
+   edge - so the box ran into the next column and its arrow sat on the next word. Measured in Material's
+   standardheader.html / classic-skin css and in Chromium with them: 21-29px over. This makes the box fit
+   the column; Material's own 32px right padding keeps the text clear of the arrow. Rows added by a click
+   keep the plain dropdown, which already fits. */
+.sctag-row .custom-select-container{min-width:0;width:100%}
+.sctag-row .custom-select-opener{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sctag-name{font-family:monospace}
-.sctag-line{font-family:monospace;font-size:0.9em}
+.sctag-example{margin-top:10px;font-size:0.92em;opacity:0.85}
+.sctag-example code{font-family:monospace}
 .sctag-del{width:18px;height:18px;border:none;border-radius:50%;background:#a4241c;color:#fff;line-height:0;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center}
 .sctag-add{font-size:1.1em;display:inline-block;padding:3px 0}
-@media (max-width:560px){.sctag-row{grid-template-columns:minmax(0,1fr) 7em 1.4em;row-gap:5px}.sctag-line{grid-column:1 / span 3;grid-row:2}}
+@media (max-width:560px){.sctag-row{grid-template-columns:minmax(0,1fr) 9em 1.4em;row-gap:5px}}
 </style>
 
 [% IF scbandserror %]
 <p class="scstatus">[% "PLUGIN_MIPSTER_EXPORT_BANDS_REFUSED" | string %]</p>
 [% END %]
-[% IF scbandsrestored %]
-<p class="scstatus scsuccess">[% "PLUGIN_MIPSTER_EXPORT_BANDSRESTORED" | string %]</p>
+[% IF scbaselineerror %]
+<p class="scstatus">[% "PLUGIN_MIPSTER_BASELINE_REFUSED" | string %]</p>
 [% END %]
 
 [%# THE CAUTION. Printed on the page rather than hidden behind a help icon: it is the reason the six %]
@@ -56,10 +68,30 @@
 	<input type="text" class="stdedit" name="exportBand5" id="exportBand5" value="[% prefs.exportBand5 %]" size="3">
 [% END %]
 
-[%# RESTORE DEFAULTS does not go through the validator - the stock scale is valid by definition, and %]
-[%# needing a valid page to get back to a valid page would be a trap.                                %]
+[%# RESTORE DEFAULTS only fills the six boxes above with the stock scale (banddefaults, from         %]
+[%# SettingsExports.pm). Nothing is saved until Apply. The change event lets Classic warn on leaving.  %]
 [% WRAPPER setting title="PLUGIN_MIPSTER_EXPORT_RESTORE" desc="PLUGIN_MIPSTER_EXPORT_RESTOREDESC" %]
-	<input class="scexportbtn stdclick" id="screstorebands" name="screstorebands" type="submit" value="[% "PLUGIN_MIPSTER_EXPORT_BANDS_RESTORE" | string %]">
+	<input class="scexportbtn stdclick" id="screstorebands" type="button" onclick="scRestoreBands()" value="[% "PLUGIN_MIPSTER_EXPORT_BANDS_RESTORE" | string %]">
+[% END %]
+<script type="text/javascript">
+function scRestoreBands() {
+	var d = {[% FOREACH k IN banddefaults.keys.sort %]"[% k %]":"[% banddefaults.$k %]"[% UNLESS loop.last %],[% END %][% END %]};
+	for (var k in d) {
+		var e = document.getElementById(k);
+		if (!e) continue;
+		e.value = d[k];
+		try { e.dispatchEvent(new Event('change', { bubbles: true })); } catch (x) {}
+	}
+}
+</script>
+
+<hr>
+
+[%# BASELINE RATING (1.4.0). Empty = off. Plugin.pm scRateUnrated writes it through Ratings Light when %]
+[%# an unrated track starts.                                                                           %]
+[% WRAPPER setting title="PLUGIN_MIPSTER_BASELINE" desc="PLUGIN_MIPSTER_BASELINEDESC" %]
+	[% "PLUGIN_MIPSTER_BASELINE_EMPTY" | string %]
+	<input type="text" class="stdedit" name="baselineRating" id="baselineRating" value="[% prefs.baselineRating %]" size="3">
 [% END %]
 
 <hr>
@@ -74,13 +106,16 @@
 
 <hr>
 
-[%# MIP CUSTOM TAGS. Every row is drawn by the script below, saved rows included, so a saved row and a %]
+[%# SEND LYRION TAGS TO MIP CUSTOM TAGS (1.4.1: Lyrion is the only source; the field list is built from %]
+[%# Lyrion by Plugin.pm scTagFields). Every row is drawn by the script below, saved rows included, so a saved row and a %]
 [%# row added by a click are one copy of the markup (the Power Search rule). Each field appears once.  %]
 [%# The rows post as customtag0, customtag1 ... in screen order. A row removed here is cleared from    %]
 [%# MusicIP by the next export (Plugin.pm scMIPTagsClear) - there is no separate remove button.        %]
 [% WRAPPER setting title="PLUGIN_MIPSTER_TAGS" desc="PLUGIN_MIPSTER_TAGSDESC" %]
 	<div id="sctag-rows"></div>
 	<a href="javascript:void(0)" id="sctag-add" class="sctag-add" onclick="scTagAdd()">+ [% "PLUGIN_MIPSTER_TAGS_ADD" | string %]</a>
+	[%# ONE FIXED EXAMPLE, always genre, whatever rows exist. The full set of recipe lines lives in the Wiki. %]
+	<div class="sctag-example">[% "PLUGIN_MIPSTER_TAGS_EXAMPLE" | string %] <code>overlap(seed field "mipgenre", field "mipgenre") &gt; 0</code></div>
 [% END %]
 
 [% PROCESS settings/footer.html %]
@@ -104,7 +139,7 @@
 		return u;
 	}
 
-	/* After any change: names and recipe lines follow the field, a field taken by one row is greyed in
+	/* After any change: the tag name follows the field, a field taken by one row is greyed in
 	   the others, rows are numbered in screen order, and Add line goes when every field has a row. */
 	function refresh() {
 		var r = rows();
@@ -115,8 +150,6 @@
 			s.name = 'customtag' + i;
 			var key = 'mip' + s.value;
 			r[i].getElementsByClassName('sctag-name')[0].textContent = key;
-			r[i].getElementsByClassName('sctag-line')[0].value =
-				'overlap(seed field "' + key + '", field "' + key + '") > 0';
 		}
 		document.getElementById('sctag-add').style.display = (r.length >= FIELDS.length) ? 'none' : '';
 	}
@@ -132,15 +165,12 @@
 		s.value = fieldId;
 		s.onchange = refresh;
 		var name = el('span', 'sctag-name');
-		var line = el('input', 'stdedit sctag-line');
-		line.type = 'text'; line.readOnly = true;
-		line.onclick = function () { this.select(); };
 		var del = el('button', 'sctag-del');
 		del.type = 'button'; del.title = REMOVE; del.setAttribute('aria-label', REMOVE);
 		del.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
 			+ '<path d="M18.3 5.71L12 12.01l-6.3-6.3-1.4 1.4 6.3 6.3-6.3 6.3 1.4 1.4 6.3-6.3 6.3 6.3 1.4-1.4-6.3-6.3 6.3-6.3z"/></svg>';
 		del.onclick = function () { row.parentNode.removeChild(row); refresh(); };
-		row.appendChild(s); row.appendChild(name); row.appendChild(line); row.appendChild(del);
+		row.appendChild(s); row.appendChild(name); row.appendChild(del);
 		document.getElementById('sctag-rows').appendChild(row);
 	}
 

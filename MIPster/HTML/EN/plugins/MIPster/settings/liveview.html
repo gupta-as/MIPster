@@ -32,16 +32,58 @@
 		r.open('GET', scLvUrl + '&ajaxUpdate=1', true);
 		r.onloadend = function () {
 			var b = document.getElementById('sclvbody');
-			if (r.status == 200 && b) { b.innerHTML = r.responseText; }
+			if (r.status == 200 && b) { b.innerHTML = r.responseText; scLvRestore(); }
 		};
 		r.send();
 	}
+
+	// COMPACT ROWS (1.4.5). Each track is one short row, as in Lyrion's queue; "More" opens genre,
+	// rating, play count and last played. The refresh rebuilds the rows every few seconds, so the
+	// opened ones are remembered here (outside the swapped part) and opened again after each swap.
+	// A new MusicIP answer (the stamp in the heading changes) closes the candidate rows; the two
+	// panels stay as they were.
+	var scLvOpen = {}, scLvStamp = null;
+	var scLvMore = "[% 'PLUGIN_MIPSTER_LV_MORE' | string | html %]", scLvLess = "[% 'PLUGIN_MIPSTER_LV_LESS' | string | html %]";
+	function scLvToggle(a) {
+		var row = a.closest('.lvrow'), k = row.getAttribute('data-k');
+		if (row.classList.toggle('lvopen')) { scLvOpen[k] = 1; a.textContent = scLvLess; }
+		else { delete scLvOpen[k]; a.textContent = scLvMore; }
+	}
+	function scLvRestore() {
+		var b = document.getElementById('sclvbody'); if (!b) { return; }
+		var st = b.querySelector('[data-stamp]'), s = st ? st.getAttribute('data-stamp') : '';
+		if (scLvStamp !== null && s !== scLvStamp) {
+			for (var k in scLvOpen) { if (k.charAt(0) === 'c') { delete scLvOpen[k]; } }
+		}
+		scLvStamp = s;
+		var rows = b.querySelectorAll('.lvrow');
+		for (var i = 0; i < rows.length; i++) {
+			if (scLvOpen[rows[i].getAttribute('data-k')]) {
+				rows[i].classList.add('lvopen');
+				var a = rows[i].querySelector('.lvmorelink'); if (a) { a.textContent = scLvLess; }
+			}
+		}
+	}
+	document.addEventListener('DOMContentLoaded', scLvRestore);
 [% refresh = refresh || 0 %]
 [% IF refresh > 0 %]
 	setInterval(scLvRefresh, [% refresh %] * [% refreshRate %]);
 [% END %]
 [%# The player bar is at the foot of this file, outside the part a refresh replaces.           %]
 	</SCRIPT>
+<style>
+	.lvhead { font-weight:bold; margin:6px 0 2px 0; }
+	.lvrow { display:flex; gap:12px; align-items:flex-start; padding:6px 0; border-bottom:1px solid rgba(128,128,128,0.3); }
+	.lvrow img { width:50px; height:50px; flex:none; object-fit:cover; }
+	.lvtxt { flex:1; min-width:0; line-height:1.35; }
+	.lvl { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+	.lvsub { font-size:0.9em; opacity:0.8; }
+	.lvacts { font-size:0.85em; }
+	.lvacts a { cursor:pointer; text-decoration:underline; }
+	.lvmore { display:none; font-size:0.85em; opacity:0.85; padding-top:3px; }
+	.lvrow.lvopen .lvmore { display:block; }
+	.lvrow.lvopen .lvl { white-space:normal; }
+</style>
 <div id="sclvbody">
 [% END %]
 	<table class='topside'>
@@ -55,42 +97,28 @@
 	</table>
 	[% IF track != '' %]
 	<hr>
-	<table class='midside'>
-	<tr>
-	[%# Album art follows Material exactly: ask for 300x300_f, which Material already                %]
-	[%# requests for its own grids and lists, and simply draw it at 100. Lyrion stores each resized   %]
-	[%# cover under its exact size AND mode letter, so asking for anything else made a picture used   %]
-	[%# by this page alone. The old per-user size slider went with this change.                       %]
-	[% IF showstats == 'ON' %]
-	<td rowspan=8><img width="100" height="100" src="[% webroot %]music/[% currentalbumart %]/cover_300x300_f.jpg"></td>
-	[% ELSE %]
-	<td rowspan=5><img width="100" height="100" src="[% webroot %]music/[% currentalbumart %]/cover_300x300_f.jpg"></td>
-	[% END %]
-
-	[%# The two panel headings are string keys, not literal text. They were the last                 %]
-	[%# literals in this template, and the SC Controls page draws the SAME two headings from these   %]
-	[%# same keys - so the wording now lives in one place and the two pages cannot drift apart.      %]
-	<td><div class='heads'>[% "PLUGIN_MIPSTER_PLAYING" | string %]</div></td>
-	[% IF showstats == 'ON' %]
-	<td rowspan=8><img width="100" height="100" src="[% webroot %]music/[% comingupnextalbumart %]/cover_300x300_f.jpg"></td>
-	[% ELSE %]
-	<td rowspan=5><img width="100" height="100" src="[% webroot %]music/[% comingupnextalbumart %]/cover_300x300_f.jpg"></td>
-	[% END %]
-	<td><div class='heads'>[% "PLUGIN_MIPSTER_UPNEXT" | string %]</div></td>
-	</tr>
-	[%# Row order is the user's own and is identical here and in the candidate list below:            %]
-	[%# descriptor, Title, Artist, Year - Album, Genre, Rating, Playcount, Last Played.               %]
-	[%# The album value already carries the year, joined in Breakout, so nothing here has to know.    %]
-	<tr><td>[% currenttrack %]</td><td>[% comingupnexttrack %]</td></tr>
-	<tr><td>[% currentartist %]</td><td>[% comingupnextartist %]</td></tr>
-	<tr><td>[% currentalbum %]</td><td>[% comingupnextalbum %]</td></tr>
-	<tr><td>Genre: [% currentgenre %]</td><td>Genre: [% comingupnextgenre %]</td></tr>
-	[% IF showstats == 'ON' %]
-	<tr><td>Rating: [% currentrat %]</td><td>Rating: [% comingupnextrat %]</td></tr>
-	<tr><td>Playcount: [% currentpc %]</td><td>Playcount: [% comingupnextpc %]</td></tr>
-	<tr><td>Last Played: [% currentlp %]</td><td>Last Played: [% comingupnextlp %]</td></tr>
-	[% END %]
-	</table>
+	[%# THE TWO PANELS, compact (1.4.5): heading, then one row each, as the candidates below. Album art is  %]
+	[%# still Material's 300x300_f (already in Lyrion's and the browser's cache), drawn small.            %]
+	<div class="lvhead">[% "PLUGIN_MIPSTER_PLAYING" | string %]</div>
+	<div class="lvrow" data-k="pcur">
+		<img src="[% webroot %]music/[% currentalbumart %]/cover_300x300_f.jpg">
+		<div class="lvtxt">
+			<div class="lvl">[% currenttrack %] &ndash; [% currentartist %]</div>
+			<div class="lvl lvsub">[% currentalbum %]</div>
+			<div class="lvacts"><a class="lvmorelink" onclick="scLvToggle(this)">[% "PLUGIN_MIPSTER_LV_MORE" | string %]</a></div>
+			<div class="lvmore">Genre: [% currentgenre %][% IF showstats == 'ON' %]<br>Rating: [% currentrat %]<br>Playcount: [% currentpc %]<br>Last Played: [% currentlp %][% END %]</div>
+		</div>
+	</div>
+	<div class="lvhead">[% "PLUGIN_MIPSTER_UPNEXT" | string %]</div>
+	<div class="lvrow" data-k="pnxt">
+		<img src="[% webroot %]music/[% comingupnextalbumart %]/cover_300x300_f.jpg">
+		<div class="lvtxt">
+			<div class="lvl">[% comingupnexttrack %][% IF comingupnextartist != comingupnexttrack %] &ndash; [% comingupnextartist %][% END %]</div>
+			<div class="lvl lvsub">[% comingupnextalbum %]</div>
+			[% IF comingupnextalbum != '' %]<div class="lvacts"><a class="lvmorelink" onclick="scLvToggle(this)">[% "PLUGIN_MIPSTER_LV_MORE" | string %]</a></div>
+			<div class="lvmore">Genre: [% comingupnextgenre %][% IF showstats == 'ON' %]<br>Rating: [% comingupnextrat %]<br>Playcount: [% comingupnextpc %]<br>Last Played: [% comingupnextlp %][% END %]</div>[% END %]
+		</div>
+	</div>
 	[% END %]
 	<hr>
 
@@ -105,27 +133,24 @@
 [%# are wanted. The gate now closes above this line.                                                %]
 	<div class="filler1"></div>
 	[% WRAPPER settingGroup title= mode %][% END %]
+	<span data-stamp="[% mode | html %]"></span>
+	[%# Relay's held line (1.4.3): its own line under the heading. Escaped - it carries tag values.   %]
+	[% IF relaystatus %]<div style="font-size:0.9em; padding:2px 0 0 0;">[% relaystatus | html %]</div>[% END %]
 	<div class="filler2"></div>
-	<table class='bottomside'>
-[%# The candidate rows are handed over as values, like everything else on this page, and drawn    %]
-[%# here. Row order is the user's own and is identical to the two panels above:                    %]
-[%# descriptor, Title, Artist, Year - Album, Genre, Rating, Playcount, Last Played.                %]
-[%# Album art is the same 300x300_f drawn at 100 that the panels use; the sizes come with the row. %]
-[%# link is the Use as Next Track anchor. It is built in Breakout because it is a script, not a    %]
-[%# value, and a translated apostrophe has to be escaped before it goes into one.                  %]
+[%# The candidate rows, compact (1.4.5). Always visible: the verdict (Seed, OK or why it was dropped) and  %]
+[%# Use as Next Track - the two things this page is for. Behind More: genre, rating, play count, last   %]
+[%# played. link is the Use as Next Track anchor, built in Breakout because it is a script, not a value. %]
 	[% FOREACH row IN filters %]
-	<tr><td rowspan=9 class=pic><img width=[% row.iconsize %] height=[% row.iconsize %] src=/music/[% row.cover %]/cover_[% row.artsize %].jpg></td><td>[% row.link %]</td></tr>
-	<tr><td class=txt>[% row.descriptor %]</td></tr>
-	<tr><td style="vertical-align:middle">[% row.title %]</td></tr>
-	<tr><td style="vertical-align:middle">[% row.artist %]</td></tr>
-	<tr><td style="vertical-align:middle">[% row.album %]</td></tr>
-	<tr><td style="vertical-align:middle">Genre: [% row.genre %]</td></tr>
-	<tr><td style="vertical-align:middle">Rating: [% row.rating %]</td></tr>
-	<tr><td style="vertical-align:middle">Playcount: [% row.playcount %]</td></tr>
-	<tr><td style="vertical-align:middle">Last Played: [% row.lastplayed %]</td></tr>
-	<tr><td colspan=2 class=end>&nbsp;</td></tr><tr><td colspan=2>&nbsp;</td></tr>
+	<div class="lvrow" data-k="c[% row.trackid %]-[% loop.index %]">
+		<img src="/music/[% row.cover %]/cover_[% row.artsize %].jpg">
+		<div class="lvtxt">
+			<div class="lvl">[% row.title %] &ndash; [% row.artist %]</div>
+			<div class="lvl lvsub"><b>[% row.descriptor %]</b> &middot; [% row.album %]</div>
+			<div class="lvacts">[% row.link %] &nbsp;&nbsp; <a class="lvmorelink" onclick="scLvToggle(this)">[% "PLUGIN_MIPSTER_LV_MORE" | string %]</a></div>
+			<div class="lvmore">Genre: [% row.genre %]<br>Rating: [% row.rating %]<br>Playcount: [% row.playcount %]<br>Last Played: [% row.lastplayed %]</div>
+		</div>
+	</div>
 	[% END %]
-	</table>
 
 [%- IF !ajaxUpdate %]
 </div>

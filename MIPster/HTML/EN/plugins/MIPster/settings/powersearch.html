@@ -100,14 +100,20 @@
 		/* MATCH gets a width of its own. Without one it takes the browser's default select width,
 		   which on top of Material's 25px arrow reserve left a wide gap after a three-letter word. */
 		.ps-match { width:5.2em; }
-		/* COLUMN GAP, not 6px. Material draws its own arrow hard against each box's right edge, so
-		   the field box's arrow landed a few pixels from the word in the comparison box and read as
-		   sitting on it. The field column stays at 11em because 'Orchestra/Band' needs it, and the
-		   comparison column is 8em so 'contains' clears the arrow reserve. */
-		.ps-row { display:grid; grid-template-columns:11em 8em minmax(0,1fr) 1.4em;
+		/* COLUMN GAP 14px, for breathing room. The field column stays at 11em because 'Orchestra/Band'
+		   needs it, and the comparison column is 10.5em so 'does not contain' (1.4.1) clears the arrow. */
+		.ps-row { display:grid; grid-template-columns:11em 10.5em minmax(0,1fr) 1.4em;
 			  column-gap:14px; row-gap:6px; align-items:center; margin-bottom:6px; }
 		.ps-row select, .ps-row input { width:100%; box-sizing:border-box; min-width:0; }
 		.ps-vals { display:flex; align-items:center; gap:5px; min-width:0; }
+		/* MATERIAL'S OWN DROPDOWN (1.4.4). Material swaps every dropdown on the page at load for its own box
+   (.custom-select-container), at least 80-250px wide whatever the column says, arrow at that box's right
+   edge - so the box ran into the next column and its arrow sat on the next word. Measured in Material's
+   standardheader.html / classic-skin css and in Chromium with them: 21-29px over. This makes the box fit
+   the column; Material's own 32px right padding keeps the text clear of the arrow. Rows added by a click
+   keep the plain dropdown, which already fits. */
+		.ps-row .custom-select-container { min-width:0; width:100%; }
+		.ps-row .custom-select-opener { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 		.ps-dash { opacity:0.55; flex:none; }
 		.ps-del { width:18px; height:18px; flex:none; justify-self:end; border:none; border-radius:50%;
 			  background:#a4241c; color:#fff; line-height:0; cursor:pointer; padding:0;
@@ -116,7 +122,7 @@
 		/* PHONE. The row folds in two - field and comparison on the first line, value and the remove
 		   dot on the second - which is what fits the 50 readable characters across. */
 		@media (max-width:560px) {
-			.ps-row { grid-template-columns:minmax(0,1fr) 7.5em; column-gap:10px; row-gap:5px;
+			.ps-row { grid-template-columns:minmax(0,1fr) 10em; column-gap:10px; row-gap:5px;
 				  padding:6px; margin-bottom:7px;
 				  background:rgba(128,128,128,0.10); border-radius:3px; }
 			.ps-vals { grid-column:1; }
@@ -141,6 +147,13 @@
 	var PSOPS = {
 		text: [ ["contains", "[% "PLUGIN_MIPSTER_PS_OP_CONTAINS" | string %]"],
 			["omits",    "[% "PLUGIN_MIPSTER_PS_OP_OMITS" | string %]"],
+			["missing",  "[% "PLUGIN_MIPSTER_PS_OP_MISSING" | string %]"] ],
+		/* A CUSTOM TAG (mipgenre...) adds the whole-value pair. 'is' is overlap(), not MusicIP's own
+		   '=', which compares the whole string and misses any track with a second value. */
+		tag:  [ ["contains", "[% "PLUGIN_MIPSTER_PS_OP_CONTAINS" | string %]"],
+			["omits",    "[% "PLUGIN_MIPSTER_PS_OP_OMITS" | string %]"],
+			["is",       "[% "PLUGIN_MIPSTER_PS_OP_IS" | string %]"],
+			["isnot",    "[% "PLUGIN_MIPSTER_PS_OP_ISNOT" | string %]"],
 			["missing",  "[% "PLUGIN_MIPSTER_PS_OP_MISSING" | string %]"] ],
 		num:  [ ["gt", ">"], ["lt", "<"],
 			["range",   "[% "PLUGIN_MIPSTER_PS_OP_RANGE" | string %]"],
@@ -210,7 +223,11 @@
 		for (var i = 0; i < PSFIELDS.length; i++) { if (PSFIELDS[i].id === id) return PSFIELDS[i]; }
 		return PSFIELDS[0];
 	}
-	function psOpsFor(field) { return (field.kind === 'text') ? PSOPS.text : PSOPS.num; }
+	function psOpsFor(field) {
+		if (field.kind === 'text') return PSOPS.text;
+		if (field.kind === 'tag')  return PSOPS.tag;
+		return PSOPS.num;
+	}
 
 	function psEl(tag, cls) { var e = document.createElement(tag); if (cls) e.className = cls; return e; }
 
